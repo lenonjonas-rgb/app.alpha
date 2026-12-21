@@ -17,7 +17,7 @@ export type SalesServiceOrderStart = { tab: "nfe" | "nfse"; serviceOrderId?: str
 
 export function SalesPanel({ data, commit, initialTab, serviceOrderStart, onCreateProposal, onOpenProposal, onEditProposal, onOpenServiceOrder }: {
   data: Database;
-  commit: (update: (current: Database) => Database) => void;
+  commit: (update: (current: Database) => Database) => void | Promise<void>;
   initialTab?: SalesTab;
   serviceOrderStart?: SalesServiceOrderStart;
   onCreateProposal: () => void;

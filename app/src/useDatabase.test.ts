@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { User } from "@supabase/supabase-js";
 import { demoDatabase } from "./domain";
+import { saveAssemblyImport } from "./assemblyImport";
 
 const hooks = vi.hoisted(() => ({
   slots: [] as unknown[],
@@ -110,6 +111,34 @@ afterEach(() => {
 });
 
 describe("sincronização da empresa", () => {
+  it("só confirma o catálogo após a gravação e o reencontra ao carregar do servidor", async () => {
+    await start();
+    const client = demoDatabase().clients[0];
+    const input = { mode: "catalog" as const, company: `client:${client.id}`, clientId: client.id, quoteId: "",
+      rows: [{ code: "M-01", description: "Esteira", quantity: "", price: "150" }] };
+    const pending = deferred<void>();
+    server.rpc.mockImplementationOnce(async (_name, { p_payload }) => {
+      await pending.promise;
+      server.data = structuredClone(p_payload);
+      server.revision = 1;
+      return { data: 1, error: null };
+    });
+    const confirmed = vi.fn();
+    const save = render().commit((data) => saveAssemblyImport(data, input))?.then(confirmed);
+    await vi.waitFor(() => expect(server.rpc).toHaveBeenCalledTimes(1));
+    expect(confirmed).not.toHaveBeenCalled();
+    pending.resolve();
+    await save;
+    expect(confirmed).toHaveBeenCalledOnce();
+    sessionStorage.removeItem("alpha-tec.company-cache.v1.owner");
+    await render().cloud.retry();
+    const reloaded = render().data!;
+    const quote = saveAssemblyImport(reloaded, {
+      ...input, mode: "quote", quoteId: "assembly-cloud", rows: [{ ...input.rows[0], quantity: "2" }],
+    });
+    expect(quote.quotes.at(-1)?.items).toMatchObject([{ quantity: 2, price: 15000 }]);
+  });
+
   it("não recarrega dados ou perde alterações quando SIGNED_IN se repete ao voltar à aba", async () => {
     await start();
     const pending = deferred<{ data: number; error: null }>();
@@ -153,9 +182,11 @@ describe("sincronização da empresa", () => {
     server.rpc.mockReturnValueOnce(failed.promise).mockResolvedValue({ data: 1, error: null });
     const next = demoDatabase();
     next.settings.company = "Nao salvo";
-    render().commit(next);
-    render().commit({ ...next, settings: { ...next.settings, company: "Fila obsoleta" } });
+    const first = render().commit(next);
+    const queued = render().commit({ ...next, settings: { ...next.settings, company: "Fila obsoleta" } });
     failed.resolve({ data: null, error: { code: "57014", message: "canceling statement due to statement timeout" } });
+    await expect(first).rejects.toMatchObject({ code: "57014" });
+    await expect(queued).rejects.toThrow("Gravação cancelada");
     await vi.waitFor(() => expect(render().cloud.error).toContain("última versão salva foi recuperada"));
     expect(render().cloud.mode).toBe("loading");
     expect(render().cloud.syncState).toBe("synced");

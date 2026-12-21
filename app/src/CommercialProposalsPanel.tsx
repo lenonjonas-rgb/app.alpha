@@ -6,7 +6,7 @@ import { AssemblyImportPanel } from "./AssemblyImportPanel";
 
 export function CommercialProposalsPanel({ data, commit, onCreate, onOpen, onEdit, onGenerateInvoice }: {
   data: Database;
-  commit: (update: (data: Database) => Database) => void;
+  commit: (update: (data: Database) => Database) => void | Promise<void>;
   onCreate: () => void;
   onOpen: (id: string) => void;
   onEdit: (id: string) => void;

@@ -416,14 +416,15 @@ export function useDatabase() {
     current.current = payload;
     setCloudSyncState("saving");
     setState({ data: payload, error: "", loading: false });
-    saveQueue.current = saveQueue.current
+    const save = saveQueue.current
       .then(async () => {
-        if (syncBlocked.current || saveEpoch.current !== queuedEpoch) return;
+        if (syncBlocked.current || saveEpoch.current !== queuedEpoch)
+          throw new Error("Gravação cancelada porque a sincronização foi interrompida.");
         if (
           activeUserId.current !== queuedUserId ||
           companyId.current !== queuedCompanyId
         )
-          return;
+          throw new Error("A sessão mudou antes de salvar as alterações.");
         if (!supabase || revision.current === null)
           throw new Error("Sessão expirada antes de salvar as alterações.");
         const saved = await supabase.rpc("save_company_data", {
@@ -431,40 +432,44 @@ export function useDatabase() {
           p_expected_revision: revision.current,
         });
         if (saveEpoch.current !== queuedEpoch || activeUserId.current !== queuedUserId)
-          return;
+          throw new Error("A sessão mudou antes da confirmação da gravação.");
         if (saved.error) throw saved.error;
         revision.current = Number(saved.data);
         if (queuedUserId && queuedCompanyId)
           writeCompanyCache(queuedUserId, queuedCompanyId, revision.current, payload);
         setCloudSaveVersion(queuedSaveSequence);
         setCloudSyncState("synced");
-      })
-      .catch(async (error: unknown) => {
-        if (saveEpoch.current !== queuedEpoch || activeUserId.current !== queuedUserId)
-          return;
-        const recoveryEpoch = ++saveEpoch.current;
-        syncBlocked.current = true;
-        cloudReady.current = false;
-        setCloudSyncState("error");
-        const saveError = `Não foi possível confirmar a gravação. ${errorMessage(error)}`;
-        setCloudError(`${saveError}\nRecuperando a última versão salva.`);
-        if (user) {
-          try {
-            const loaded = await loadCompany(user.id);
-            if (!loaded || saveEpoch.current !== recoveryEpoch) return;
+      });
+    const confirmed = save.catch(async (error: unknown) => {
+      if (saveEpoch.current !== queuedEpoch || activeUserId.current !== queuedUserId)
+        throw error;
+      const recoveryEpoch = ++saveEpoch.current;
+      syncBlocked.current = true;
+      cloudReady.current = false;
+      setCloudSyncState("error");
+      const saveError = `Não foi possível confirmar a gravação. ${errorMessage(error)}`;
+      setCloudError(`${saveError}\nRecuperando a última versão salva.`);
+      if (user) {
+        try {
+          const loaded = await loadCompany(user.id);
+          if (loaded && saveEpoch.current === recoveryEpoch) {
             syncBlocked.current = false;
             setCloudError(`${saveError}\nA última versão salva foi recuperada. Confira os dados antes de tentar novamente: alterações que não chegaram ao servidor foram descartadas.`);
-          } catch (reloadError) {
-            if (saveEpoch.current !== recoveryEpoch || activeUserId.current !== queuedUserId)
-              return;
-            setCloudError(
-              `${saveError}\nFalha ao recarregar os dados: ${errorMessage(reloadError)}`,
-            );
-            setCloudMode("unavailable");
-            setState({ data: null, error: "", loading: false });
           }
+        } catch (reloadError) {
+          if (saveEpoch.current !== recoveryEpoch || activeUserId.current !== queuedUserId)
+            throw error;
+          setCloudError(
+            `${saveError}\nFalha ao recarregar os dados: ${errorMessage(reloadError)}`,
+          );
+          setCloudMode("unavailable");
+          setState({ data: null, error: "", loading: false });
         }
-      });
+      }
+      throw error;
+    });
+    saveQueue.current = confirmed.catch(() => { /* Save failures already surface via cloudError or the awaiting caller. */ });
+    return confirmed;
   }
 
   return {

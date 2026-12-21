@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { convertQuote, changeQuoteStatus, demoDatabase, total, validateDatabase } from "./domain";
+import { AssemblyImportPanel } from "./AssemblyImportPanel";
 import { detectProposalIssuer, newCatalogRows, saveAssemblyImport } from "./assemblyImport";
 import { mappedRows, parseProposalCsv, readPositionedProposal, tableDefaults } from "./proposalTables";
 
@@ -85,5 +88,21 @@ describe("importação de propostas de montagem", () => {
     const installed = convertQuote(approved, quote.id);
     expect(installed.orders.at(-1)).toMatchObject({ clientId, type: "Instalacao", notes: expect.stringContaining("5 x Montagem") });
     expect(() => convertQuote(installed, quote.id)).toThrow("ja possui");
+  });
+
+  it("lista os equipamentos cadastrados com seus emitentes, mesmo quando um emitente está inativo", () => {
+    const data = base();
+    const client = data.clients[0];
+    const input = { mode: "catalog" as const, company, rows: [row], clientId: "", quoteId: "" };
+    const catalog = saveAssemblyImport(saveAssemblyImport(data, input), {
+      ...input, company: `client:${client.id}`, rows: [{ ...row, code: "M-02", description: "Bicicleta" }],
+    });
+    catalog.finance.purchasing!.suppliers[0].active = false;
+    const html = renderToStaticMarkup(createElement(AssemblyImportPanel, { data: catalog, mode: "catalog", commit: () => {} }));
+    expect(html).toContain("Fábrica Padrão (Fornecedor)");
+    expect(html).toContain("0AB-1");
+    expect(html).toContain(`${client.name} (Cliente)`);
+    expect(html).toContain("Bicicleta");
+    expect(html).toContain("125,50");
   });
 });
