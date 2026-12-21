@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Modal } from "./components";
 import { currency, makeId, supplierEquipmentKey } from "./domain";
 import type { Database } from "./domain";
-import { catalogByCode, detectProposalIssuer, proposalIssuers, proposalSearchKey, saveAssemblyImport } from "./assemblyImport";
+import { catalogByCode, detectProposalIssuer, newCatalogRows, proposalIssuers, proposalSearchKey, saveAssemblyImport } from "./assemblyImport";
 import type { AssemblyRow, ImportMode, ProposalRow } from "./assemblyImport";
 import { mappedRows, tableDefaults } from "./proposalTables";
 import type { Mapping, ProposalTable } from "./proposalTables";
@@ -36,7 +36,7 @@ export function AssemblyImportPanel(props: Props) {
   </section>;
 }
 
-function TableMapping({ source, onApply, disabled }: { source: Source; onApply: (rows: ProposalRow[]) => void; disabled: boolean }) {
+function TableMapping({ source, onApply, disabled, mode }: { source: Source; onApply: (rows: ProposalRow[]) => void; disabled: boolean; mode: ImportMode }) {
   const initial = tableDefaults(source.cells);
   const [mapping, setMapping] = useState(initial.mapping);
   const [start, setStart] = useState(initial.start);
@@ -49,7 +49,7 @@ function TableMapping({ source, onApply, disabled }: { source: Source; onApply: 
       .map((row, index) => <tr key={index}>{row.map((cell, column) => <td key={column}>{cell}</td>)}</tr>)}</tbody></table></div>
     <div className="form-grid">
       <label className="field">Primeira linha de itens<input type="number" min={1} max={source.cells.length} value={start || ""} onChange={(event) => setStart(Number(event.target.value))} /></label>
-      {(Object.keys(names) as (keyof Mapping)[]).map((field) => <label className="field" key={field}>{names[field]}
+      {(Object.keys(names) as (keyof Mapping)[]).filter((field) => mode !== "catalog" || field !== "quantity").map((field) => <label className="field" key={field}>{names[field]}
         <select value={mapping[field]} onChange={(event) => setMapping({ ...mapping, [field]: Number(event.target.value) })}>
           <option value={-1}>{field === "quantity" ? "Sem coluna (usar 1)" : "Selecione"}</option>
           {Array.from({ length: count }, (_, index) => <option key={index} value={index}>Coluna {index + 1}: {source.cells[start - 2]?.[index] || source.cells[start - 1]?.[index] || "—"}</option>)}
@@ -59,7 +59,7 @@ function TableMapping({ source, onApply, disabled }: { source: Source; onApply: 
     {error && <p role="alert" className="error-message">{error}</p>}
     <button type="button" className="button secondary" disabled={disabled} onClick={() => {
       try {
-        const rows = mappedRows(source, mapping, start);
+        const rows = mappedRows(source, mode === "catalog" ? { ...mapping, quantity: -1 } : mapping, start);
         if (!rows.length) throw new Error("Nenhuma linha encontrada com este mapeamento.");
         onApply(rows);
         setError("");
@@ -82,9 +82,10 @@ function ImportDialog({ data, commit, mode, onClose, onSaved }: Props & { onClos
   const [suggestion, setSuggestion] = useState("");
   const catalog = catalogByCode(data);
   const companies = proposalIssuers(data);
-  const selected = companies.find((item) => item.value === company);
   const visibleCompanies = companies.filter((item) => item.value === company ||
     proposalSearchKey(`${item.name} ${item.document}`).includes(proposalSearchKey(query)));
+  const visibleRows = mode === "catalog" ? newCatalogRows(data, company, rows) : rows;
+  const ignoredRows = rows.length - visibleRows.length;
   const importRows = (items: ProposalRow[], source?: string): DraftRow[] => items.map((row) => ({ ...row, id: makeId(), source }));
 
   async function load(files: File[]) {
@@ -139,7 +140,7 @@ function ImportDialog({ data, commit, mode, onClose, onSaved }: Props & { onClos
       event.preventDefault();
       const quoteId = makeId();
       try {
-        const input = { mode, company, rows, clientId, quoteId };
+        const input = { mode, company, rows: mode === "catalog" ? visibleRows : rows, clientId, quoteId };
         commit((current) => saveAssemblyImport(current, input));
         onSaved(quoteId);
       } catch (cause) { setError(errorMessage(cause)); }
@@ -154,7 +155,7 @@ function ImportDialog({ data, commit, mode, onClose, onSaved }: Props & { onClos
         <label className="checkbox-field"><input type="checkbox" checked={forceOcr} disabled={!!progress} onChange={(event) => setForceOcr(event.target.checked)} />Forçar leitura por imagem de todas as páginas do PDF</label>
         {progress && <p role="status">{progress}</p>}
         {error && <p className="error-message preserve-lines" role="alert">{error}</p>}
-        {sources.map((source) => <TableMapping key={source.id} source={source} disabled={!!progress} onApply={(items) =>
+        {sources.map((source) => <TableMapping key={source.id} source={source} mode={mode} disabled={!!progress} onApply={(items) =>
           setRows((current) => [...current.filter((row) => row.source !== source.id), ...importRows(items, source.id)])} />)}
         {readText.map(({ label, text, recognized }, index) => <details key={index}>
           <summary>{label}: {recognized ? "conferir texto extraído" : "tabela não reconhecida — adicione as linhas manualmente"}</summary>
@@ -180,25 +181,19 @@ function ImportDialog({ data, commit, mode, onClose, onSaved }: Props & { onClos
             </select></label>
           </>}
         </div>
-        {mode === "catalog" && selected && <details>
-          <summary>Consultar equipamentos cadastrados em {selected.name}</summary>
-          <div className="table-scroll assembly-table"><table><tbody>{data.supplierEquipment.filter((item) => item.company === company).map((item) =>
-            <tr key={item.id}><td>{item.code}</td><td>{item.description}</td><td>{currency(item.assemblyPrice)}</td>
-              <td><button type="button" className="text-button" disabled={!!progress} onClick={() => setRows((current) =>
-                [...current, ...importRows([{ ...item, quantity: "1" }])])}>Editar na prévia</button></td></tr>)}</tbody></table></div>
-        </details>}
-        <div className="section-heading"><h3>Prévia — {rows.length} linha(s)</h3>
+        <div className="section-heading"><h3>Prévia — {visibleRows.length} linha(s)</h3>
           <button type="button" className="button secondary" disabled={!!progress} onClick={() => setRows((current) => [...current, ...importRows([emptyRow])])}>Adicionar linha</button>
         </div>
-        {rows.length > 0 && <div className="table-scroll assembly-table"><table>
-          <thead><tr><th>Código</th><th>Descrição no arquivo</th><th>Qtd.</th><th>Montagem / unidade</th><th>Ações</th></tr></thead>
-          <tbody>{rows.map((row, index) => {
+        {ignoredRows > 0 && <p role="status">{ignoredRows} linha(s) ignoradas por já estarem cadastradas ou repetidas para esta empresa.</p>}
+        {visibleRows.length > 0 && <div className="table-scroll assembly-table"><table>
+          <thead><tr><th>Código</th><th>Descrição no arquivo</th>{mode === "quote" && <th>Qtd.</th>}<th>Montagem / unidade</th><th>Ações</th></tr></thead>
+          <tbody>{visibleRows.map((row, index) => {
             const existing = catalog.get(supplierEquipmentKey(company, row.code));
-            const price = row.price ?? (existing ? (existing.assemblyPrice / 100).toFixed(2).replace(".", ",") : "");
+            const price = row.price ?? "";
             return <tr key={row.id}>
               <td><input aria-label={`Código, linha ${index + 1}`} required maxLength={100} value={row.code} onChange={(event) => update(row.id, { code: event.target.value, price: undefined })} /></td>
               <td><input aria-label={`Descrição, linha ${index + 1}`} required maxLength={800} value={row.description} onChange={(event) => update(row.id, { description: event.target.value })} /></td>
-              <td><input aria-label={`Quantidade, linha ${index + 1}`} required type="number" min="1" max="10000" value={row.quantity} onChange={(event) => update(row.id, { quantity: event.target.value })} /></td>
+              {mode === "quote" && <td><input aria-label={`Quantidade, linha ${index + 1}`} required type="number" min="1" max="10000" value={row.quantity} onChange={(event) => update(row.id, { quantity: event.target.value })} /></td>}
               <td>{mode === "catalog"
                 ? <input aria-label={`Preço da montagem, linha ${index + 1}`} inputMode="decimal" required placeholder="Ex.: 150,00" value={price} onChange={(event) => update(row.id, { price: event.target.value })} />
                 : existing ? <span title={existing.description}>{currency(existing.assemblyPrice)}</span> : <strong>Não cadastrado</strong>}</td>
@@ -206,12 +201,12 @@ function ImportDialog({ data, commit, mode, onClose, onSaved }: Props & { onClos
             </tr>;
           })}</tbody>
         </table></div>}
-        <p>{mode === "catalog" ? "Informe apenas o preço unitário da montagem. Códigos já cadastrados para a mesma empresa serão atualizados."
+        <p>{mode === "catalog" ? "Informe apenas o preço unitário da montagem. A quantidade do arquivo é ignorada, e equipamentos já cadastrados para a empresa não serão alterados."
           : "O orçamento usa a descrição e o preço de montagem do catálogo, multiplicado pela quantidade. A OS só pode ser gerada após a aprovação."}</p>
       </div>
       <footer className="modal-footer">
         <button type="button" className="button secondary" disabled={!!progress} onClick={onClose}>Cancelar</button>
-        <button className="button primary" disabled={!!progress || !rows.length}>{mode === "catalog" ? "Salvar equipamentos" : "Criar orçamento em rascunho"}</button>
+        <button className="button primary" disabled={!!progress || !visibleRows.length}>{mode === "catalog" ? "Salvar equipamentos" : "Criar orçamento em rascunho"}</button>
       </footer>
     </form>
   </Modal>;

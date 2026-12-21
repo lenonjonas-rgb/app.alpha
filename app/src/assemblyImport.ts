@@ -38,6 +38,17 @@ export function catalogByCode(data: Database) {
   return new Map(data.supplierEquipment.map((item) => [supplierEquipmentKey(item.company, item.code), item]));
 }
 
+export function newCatalogRows<T extends AssemblyRow>(data: Database, company: string, rows: T[]): T[] {
+  const catalog = catalogByCode(data);
+  const seen = new Set<string>();
+  return rows.filter((row) => {
+    const key = supplierEquipmentKey(company, row.code);
+    if (catalog.has(key) || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 export function assemblyPriceCents(value: string) {
   const text = value.trim();
   if (!/^\d+(?:[,.]\d{1,2})?$/.test(text)) return null;
@@ -46,9 +57,11 @@ export function assemblyPriceCents(value: string) {
   return cents > 0 && cents <= 100_000_000 ? cents : null;
 }
 
-const rowSchema = z.object({
+const catalogRowSchema = z.object({
   code: supplierEquipmentSchema.shape.code,
   description: supplierEquipmentSchema.shape.description,
+});
+const quoteRowSchema = catalogRowSchema.extend({
   quantity: z.string().trim().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(1).max(10000)),
 });
 
@@ -59,33 +72,37 @@ export function saveAssemblyImport(data: Database, input: {
     throw new Error("Selecione a empresa emitente da proposta.");
   if (input.rows.length < 1 || input.rows.length > 500)
     throw new Error("Informe de 1 a 500 linhas de equipamentos por importação.");
-  const catalog = catalogByCode(data);
+  const existingCatalog = catalogByCode(data);
+  const catalog = new Map(existingCatalog);
   const items = new Map<string, Line>();
-  const confirmed = new Map<string, { description: string; price: number }>();
+  const seenCatalog = new Set<string>();
   for (const [index, raw] of input.rows.entries()) {
-    const row = rowSchema.safeParse(raw);
-    if (!row.success) throw new Error(`Linha ${index + 1}: confira código, descrição e quantidade inteira (1 a 10.000).`);
-    const { code, description, quantity } = row.data;
-    const key = supplierEquipmentKey(input.company, code);
-    const existing = catalog.get(key);
     if (input.mode === "catalog") {
-      const price = raw.price === undefined ? existing?.assemblyPrice : assemblyPriceCents(raw.price);
-      if (!price) throw new Error(`Informe o preço unitário de montagem para ${code} (ex.: 150,00).`);
-      const previous = confirmed.get(key);
-      if (previous && (previous.description !== description || previous.price !== price))
-        throw new Error(`Há descrições ou preços diferentes para o código ${code}. Confira as linhas repetidas.`);
-      confirmed.set(key, { description, price });
-      catalog.set(key, { id: existing?.id ?? makeId(), company: input.company, code, description, assemblyPrice: price });
-    } else {
-      if (!existing) throw new Error(`Código ${code} não cadastrado para esta empresa. Cadastre-o antes de gerar o orçamento.`);
-      const previous = items.get(key);
-      const count = quantity + (previous?.quantity ?? 0);
-      if (count > 10000) throw new Error(`A quantidade total de ${code} excede 10.000.`);
-      items.set(key, {
-        id: previous?.id ?? makeId(), kind: "servico", referenceId: assemblyServiceId,
-        name: `Montagem — ${existing.code} · ${existing.description}`, quantity: count, price: existing.assemblyPrice,
-      });
+      const code = supplierEquipmentSchema.shape.code.safeParse(raw.code);
+      if (!code.success) throw new Error(`Linha ${index + 1}: informe um código válido.`);
+      const key = supplierEquipmentKey(input.company, code.data);
+      if (existingCatalog.has(key) || seenCatalog.has(key)) continue;
+      const row = catalogRowSchema.safeParse(raw);
+      if (!row.success) throw new Error(`Linha ${index + 1}: confira código e descrição.`);
+      const price = raw.price === undefined ? null : assemblyPriceCents(raw.price);
+      if (!price) throw new Error(`Informe o preço unitário de montagem para ${code.data} (ex.: 150,00).`);
+      seenCatalog.add(key);
+      catalog.set(key, { id: makeId(), company: input.company, code: row.data.code, description: row.data.description, assemblyPrice: price });
+      continue;
     }
+    const row = quoteRowSchema.safeParse(raw);
+    if (!row.success) throw new Error(`Linha ${index + 1}: confira código, descrição e quantidade inteira (1 a 10.000).`);
+    const { code, quantity } = row.data;
+    const key = supplierEquipmentKey(input.company, code);
+    const existing = existingCatalog.get(key);
+    if (!existing) throw new Error(`Código ${code} não cadastrado para esta empresa. Cadastre-o antes de gerar o orçamento.`);
+    const previous = items.get(key);
+    const count = quantity + (previous?.quantity ?? 0);
+    if (count > 10000) throw new Error(`A quantidade total de ${code} excede 10.000.`);
+    items.set(key, {
+      id: previous?.id ?? makeId(), kind: "servico", referenceId: assemblyServiceId,
+      name: `Montagem — ${existing.code} · ${existing.description}`, quantity: count, price: existing.assemblyPrice,
+    });
   }
   if (input.mode === "catalog") return validateDatabase({ ...data, supplierEquipment: [...catalog.values()] });
   if (!data.clients.some((client) => client.id === input.clientId && client.active))

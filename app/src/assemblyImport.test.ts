@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { convertQuote, changeQuoteStatus, demoDatabase, total, validateDatabase } from "./domain";
-import { detectProposalIssuer, saveAssemblyImport } from "./assemblyImport";
+import { detectProposalIssuer, newCatalogRows, saveAssemblyImport } from "./assemblyImport";
 import { mappedRows, parseProposalCsv, readPositionedProposal, tableDefaults } from "./proposalTables";
 
 const company = "supplier:factory";
@@ -47,16 +47,24 @@ describe("importação de propostas de montagem", () => {
     expect(detectProposalIssuer(base(), "Proposta\nCliente: Fábrica Padrão")).toBe("");
   });
 
-  it("atualiza por empresa e código e rejeita preços conflitantes ou ausentes", () => {
+  it("ignora equipamentos cadastrados e deixa somente códigos novos para precificar", () => {
     const data = base();
     const input = { mode: "catalog" as const, company, rows: [row], clientId: "", quoteId: "" };
     expect(() => saveAssemblyImport(data, { ...input, rows: [{ ...row, price: "" }] })).toThrow("preço unitário");
     const saved = saveAssemblyImport(data, input);
-    const updated = saveAssemblyImport(saved, { ...input, rows: [{ ...row, code: "0ab-1", price: "140" }] });
-    expect(updated.supplierEquipment).toEqual([{ ...saved.supplierEquipment[0], code: "0ab-1", assemblyPrice: 14000 }]);
-    const other = saveAssemblyImport(updated, { ...input, company: `client:${data.clients[0].id}` });
+    const existing = { ...row, code: "0ab-1", description: "", quantity: "inválida", price: "" };
+    expect(newCatalogRows(saved, company, [existing, row])).toEqual([]);
+    const unchanged = saveAssemblyImport(saved, { ...input, rows: [existing] });
+    expect(unchanged.supplierEquipment).toEqual(saved.supplierEquipment);
+
+    const newRows = [{ ...row, code: "NEW-2", quantity: "" }, { ...row, code: "new-2", quantity: "inválida" }];
+    expect(newCatalogRows(data, company, newRows)).toEqual([newRows[0]]);
+    const added = saveAssemblyImport(data, { ...input, rows: newRows });
+    expect(added.supplierEquipment).toHaveLength(1);
+    expect(added.supplierEquipment[0]).toMatchObject({ code: "NEW-2", assemblyPrice: 12550 });
+
+    const other = saveAssemblyImport(unchanged, { ...input, company: `client:${data.clients[0].id}` });
     expect(other.supplierEquipment).toHaveLength(2);
-    expect(() => saveAssemblyImport(saved, { ...input, rows: [row, { ...row, price: "140" }] })).toThrow("diferentes");
   });
 
   it("cria apenas o orçamento de serviços e converte em instalação somente após aprovação", () => {
