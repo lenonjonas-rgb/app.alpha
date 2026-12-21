@@ -150,6 +150,16 @@ const productSchema = z.object({
   minimum: z.number().int().nonnegative(),
 });
 const serviceSchema = z.object({ id, name: text, price: money });
+export const assemblyServiceId = "alpha-equipment-assembly";
+export const supplierEquipmentKey = (company: string, code: string) =>
+  JSON.stringify([company, code.normalize("NFKC").trim().toUpperCase()]);
+export const supplierEquipmentSchema = z.object({
+  id,
+  company: z.string().regex(/^(supplier|client):.+$/),
+  code: z.string().trim().min(1).max(100),
+  description: z.string().trim().min(1).max(800),
+  assemblyPrice: money.refine((value) => value > 0),
+});
 export const lineSchema = z.object({
   id,
   kind: z.enum(["produto", "servico"]),
@@ -513,6 +523,7 @@ export const databaseSchema = z.object({
   equipment: z.array(equipmentSchema),
   equipmentBrands: z.array(equipmentBrandSchema).default([]),
   equipmentModels: z.array(equipmentModelSchema).default([]),
+  supplierEquipment: z.array(supplierEquipmentSchema).max(50000).default([]),
   products: z.array(productSchema),
   services: z.array(serviceSchema),
   orders: z.array(orderSchema),
@@ -1323,6 +1334,7 @@ function validateDatabaseDocument(input: unknown, scope: "company" | "mobile"): 
     data.equipment,
     data.equipmentBrands,
     data.equipmentModels,
+    data.supplierEquipment,
     data.products,
     data.services,
     data.orders,
@@ -1345,6 +1357,14 @@ function validateDatabaseDocument(input: unknown, scope: "company" | "mobile"): 
   if (data.equipmentModels.some((model) => !data.equipmentBrands.some((brand) => brand.id === model.brandId)))
     throw new Error("Modelo de equipamento sem marca válida.");
   const normalizeName = (value: string) => value.trim().toLocaleLowerCase("pt-BR");
+  const issuers = new Set([
+    ...data.clients.map((client) => `client:${client.id}`),
+    ...(data.finance.purchasing?.suppliers ?? []).map((supplier) => `supplier:${supplier.id}`),
+  ]);
+  if (data.supplierEquipment.some((item) => !issuers.has(item.company)))
+    throw new Error("Equipamento de montagem com empresa emitente inválida.");
+  if (new Set(data.supplierEquipment.map((item) => supplierEquipmentKey(item.company, item.code))).size !== data.supplierEquipment.length)
+    throw new Error("Código de equipamento de montagem repetido para a mesma empresa.");
   if (new Set(data.equipmentBrands.map((brand) => normalizeName(brand.name))).size !== data.equipmentBrands.length)
     throw new Error("Já existe uma marca com este nome.");
   if (new Set(data.maintenanceEquipmentTypes.map((item) => normalizeName(item.name))).size !== data.maintenanceEquipmentTypes.length)
@@ -2224,22 +2244,24 @@ export function convertQuote(data: Database, quoteId: string): Database {
     throw new Error("Aprove o orcamento antes de gerar a OS.");
   if (quote.orderId) throw new Error("Este orcamento ja possui uma OS.");
   const orderId = makeId();
+  const assembly = quote.items.some((item) => item.referenceId === assemblyServiceId && item.kind === "servico");
+  const orderType = assembly ? "Instalacao" : "Corretiva";
   const order: Order = {
     id: orderId,
     code: nextCode(data.orders, "OS"),
     clientId: quote.clientId,
     equipmentId: "",
-    title: `Atendimento do ${quote.code}`,
+    title: `${assembly ? "Montagem" : "Atendimento"} do ${quote.code}`,
     technician: data.settings.technician,
     technicianUserId: "",
     date: localDay(),
     time: "09:00",
     duration: 60,
-    type: "Corretiva",
+    type: orderType,
     priority: "Media",
     status: "Aberta",
     details: orderDetailsSchema.parse({
-      createdAt: new Date().toISOString(), ...defaultQuestionnaires(data, "Corretiva"),
+      createdAt: new Date().toISOString(), ...defaultQuestionnaires(data, orderType),
       equipmentModels: structuredClone(quote.equipmentModels),
     }),
     notes: `${quote.notes}\n\n${quote.items.map((item) => `${item.quantity} x ${item.name}: ${currency(item.price)}`).join("\n")}\nTotal: ${currency(total(quote))}`,

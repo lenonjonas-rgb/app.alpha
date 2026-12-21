@@ -79,6 +79,7 @@ import { PasswordSettings } from "./PasswordSettings";
 import { TravelSettings } from "./TravelSettings";
 import { QuestionnaireCatalog } from "./QuestionnaireCatalog";
 import { EquipmentBrandCatalog } from "./EquipmentBrandCatalog";
+import { AssemblyImportPanel } from "./AssemblyImportPanel";
 import { EquipmentSelectionSummary } from "./EquipmentModelPicker";
 import { QuoteTable } from "./QuoteTable";
 import { quoteInvoiceActions } from "./quoteInvoiceActions";
@@ -1305,6 +1306,7 @@ export default function App() {
               {view === "equipment" && (
                 <>
                 <EquipmentBrandCatalog data={database} commit={commit} />
+                <AssemblyImportPanel data={database} commit={commit} mode="catalog" />
                 <h2 className="equipment-units-title">Unidades vinculadas aos clientes</h2>
                 <div className="table-scroll">
                   <table>
@@ -1719,12 +1721,15 @@ export default function App() {
                 </>
               )}
               {view === "quotes" && (
+                <>
+                <AssemblyImportPanel data={database} commit={commit} mode="quote" onOpenQuote={(id) => setDetail({ kind: "quote", id })} />
                 <QuoteTable
                   data={database}
                   quotes={quotes}
                   onOpen={(id) => setDetail({ kind: "quote", id })}
                   onEdit={(id) => openEditor("quote", id)}
                 />
+                </>
               )}
               {(view !== "agenda" || agendaMode === "list") && (
                 <div className="table-footer">
@@ -2744,6 +2749,7 @@ function SettingsPanel({
                   equipment: [],
                   equipmentBrands: [],
                   equipmentModels: [],
+                  supplierEquipment: [],
                   maintenanceContracts: [],
                   maintenanceEquipmentTypes: [],
                   products: [],

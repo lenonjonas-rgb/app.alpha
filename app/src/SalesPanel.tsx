@@ -71,7 +71,7 @@ export function SalesPanel({ data, commit, initialTab, serviceOrderStart, onCrea
         onIssueFiscal={(kind, invoiceId) => { selectTab(kind); setFiscalInvoiceId(invoiceId); }}
         onCreateNfe={(orderId) => { selectTab("nfe"); setNfeOrderId(orderId); }} />
       : tab === "proposals"
-        ? <CommercialProposalsPanel data={data} onCreate={onCreateProposal} onOpen={onOpenProposal} onEdit={onEditProposal}
+        ? <CommercialProposalsPanel data={data} commit={commit} onCreate={onCreateProposal} onOpen={onOpenProposal} onEdit={onEditProposal}
           onGenerateInvoice={(kind, id) => { selectTab(kind); setQuoteId(id); }} />
         : tab === "nfe"
           ? <SalesNfePanel key={`nfe:${nfeOrderId}:${serviceOrderId}:${quoteId}`} data={data} commit={commit} initialOrderId={nfeOrderId || undefined}

@@ -2,9 +2,11 @@ import { useState } from "react";
 import { Plus, Search } from "lucide-react";
 import type { Database } from "./domain";
 import { QuoteTable } from "./QuoteTable";
+import { AssemblyImportPanel } from "./AssemblyImportPanel";
 
-export function CommercialProposalsPanel({ data, onCreate, onOpen, onEdit, onGenerateInvoice }: {
+export function CommercialProposalsPanel({ data, commit, onCreate, onOpen, onEdit, onGenerateInvoice }: {
   data: Database;
+  commit: (update: (data: Database) => Database) => void;
   onCreate: () => void;
   onOpen: (id: string) => void;
   onEdit: (id: string) => void;
@@ -32,6 +34,7 @@ export function CommercialProposalsPanel({ data, onCreate, onOpen, onEdit, onGen
       </div>
       <button type="button" className="button primary" onClick={onCreate}><Plus size={17} />Nova proposta</button>
     </div>
+    <AssemblyImportPanel data={data} commit={commit} mode="quote" onOpenQuote={onOpen} />
     <div className="commercial-proposals-toolbar">
       <label className="search-field"><Search size={16} /><input type="search" aria-label="Buscar propostas comerciais"
         placeholder="Buscar número, cliente ou item" value={query} onChange={(event) => setQuery(event.target.value)} /></label>

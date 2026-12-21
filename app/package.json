@@ -29,11 +29,16 @@
     "@fullcalendar/react": "^6.1.21",
     "@fullcalendar/timegrid": "^6.1.21",
     "@supabase/supabase-js": "^2.117.3",
+    "@tesseract.js-data/por": "^1.0.0",
     "lucide-react": "^1.52.0",
     "leaflet": "^1.9.4",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
+    "read-excel-file": "^9.3.31",
     "signature_pad": "^5.1.4",
+    "tesseract.js": "^7.0.0",
+    "tesseract.js-core": "^7.0.0",
     "zod": "^4.6.5"
   },
   "devDependencies": {

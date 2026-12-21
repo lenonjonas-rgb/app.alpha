@@ -1,0 +1,27 @@
+.assembly-import {
+  margin-block: 0.8rem;
+}
+
+.assembly-import details {
+  margin-block: 0.6rem;
+}
+
+.assembly-table {
+  max-height: 22rem;
+  overflow: auto;
+}
+
+.assembly-table input {
+  width: 100%;
+  min-width: 6rem;
+}
+
+.assembly-table td:nth-child(2) input {
+  min-width: 14rem;
+}
+
+.assembly-source-text {
+  max-height: 10rem;
+  overflow: auto;
+  white-space: pre-wrap;
+}
