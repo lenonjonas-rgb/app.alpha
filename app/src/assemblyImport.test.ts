@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { convertQuote, changeQuoteStatus, demoDatabase, total, validateDatabase } from "./domain";
 import { EquipmentBrandCatalog } from "./EquipmentBrandCatalog";
 import { saveCatalogEquipment } from "./equipmentCatalogData";
-import { detectProposalIssuer, newCatalogRows, saveAssemblyImport } from "./assemblyImport";
+import { detectProposalIssuer, newCatalogRows, proposalIssuers, saveAssemblyImport } from "./assemblyImport";
 import { mappedRows, parseProposalCsv, readPositionedProposal, tableDefaults } from "./proposalTables";
 
 const company = "supplier:factory";
@@ -51,8 +51,20 @@ describe("importação de propostas de montagem", () => {
     expect(detectProposalIssuer(base(), "Proposta\nCliente: Fábrica Padrão")).toBe("");
   });
 
+  it("limita clientes emitentes ativos à categoria Revendedor", () => {
+    const data = base();
+    data.clients[0] = { ...data.clients[0], group: " Revendedor " };
+    data.clients[1] = { ...data.clients[1], group: "Revendedor", active: false };
+    const issuers = proposalIssuers(data);
+    expect(issuers.map((item) => item.value)).toEqual([company, `client:${data.clients[0].id}`]);
+    expect(() => saveAssemblyImport(data, {
+      mode: "catalog", company: `client:${data.clients[1].id}`, rows: [row], clientId: "", quoteId: "", brand: "Marca",
+    })).toThrow("empresa emitente");
+  });
+
   it("ignora equipamentos cadastrados e deixa somente códigos novos para precificar", () => {
     const data = base();
+    data.clients[0] = { ...data.clients[0], group: "Revendedor" };
     const input = { mode: "catalog" as const, company, rows: [row], clientId: "", quoteId: "", brand: "Fábrica Padrão" };
     expect(() => saveAssemblyImport(data, { ...input, rows: [{ ...row, price: "" }] })).toThrow("preço unitário");
     expect(() => saveAssemblyImport(data, { ...input, brand: " " })).toThrow("marca");

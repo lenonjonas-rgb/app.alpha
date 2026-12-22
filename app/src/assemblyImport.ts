@@ -13,7 +13,7 @@ export function proposalIssuers(data: Database) {
   return [
     ...(data.finance.purchasing?.suppliers ?? []).filter((company) => company.active)
       .map((company) => ({ ...company, value: `supplier:${company.id}`, kind: "Fornecedor" })),
-    ...data.clients.filter((company) => company.active)
+    ...data.clients.filter((company) => company.active && company.group.trim().toLocaleLowerCase("pt-BR") === "revendedor")
       .map((company) => ({ ...company, value: `client:${company.id}`, kind: "Cliente" })),
   ];
 }

@@ -10,6 +10,13 @@ import { errorMessage } from "./useDatabase";
 type Commit = (update: (data: Database) => Database) => void | Promise<void>;
 type Draft = EquipmentModel & { brandName: string; price: string };
 
+const equipmentCategories = [
+  { value: "Cardio", label: "Cardio" },
+  { value: "Musculacao", label: "Musculação" },
+  { value: "Acessorios", label: "Acessórios" },
+  { value: "Outros", label: "Outros" },
+];
+
 export function EquipmentBrandCatalog({ data, commit, query = "" }: { data: Database; commit: Commit; query?: string }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [brandsOpen, setBrandsOpen] = useState(false);
@@ -17,6 +24,7 @@ export function EquipmentBrandCatalog({ data, commit, query = "" }: { data: Data
   const [error, setError] = useState("");
   const rows = catalogRows(data, query, archived);
   const issuers = issuerNames(data);
+  const catalogIssuers = proposalIssuers(data);
   async function act(update: (current: Database) => Database) {
     try { await commit(update); setError(""); return true; }
     catch (cause) { setError(errorMessage(cause)); return false; }
@@ -82,13 +90,20 @@ export function EquipmentBrandCatalog({ data, commit, query = "" }: { data: Data
           <label className="field">Fornecedor
             <select value={draft.supplier ?? ""} onChange={(event) => setDraft({ ...draft, supplier: event.target.value })}>
               <option value="">Não informado</option>
-              {draft.supplier && !proposalIssuers(data).some((item) => item.value === draft.supplier) &&
-                <option value={draft.supplier}>{issuers.get(draft.supplier) ?? "Empresa indisponível"} (inativo)</option>}
-              {proposalIssuers(data).map((item) => <option key={item.value} value={item.value}>{item.name} ({item.kind})</option>)}
+              {draft.supplier && !catalogIssuers.some((item) => item.value === draft.supplier) &&
+                <option value={draft.supplier}>{issuers.get(draft.supplier) ?? "Empresa indisponível"} (fora da lista permitida)</option>}
+              {catalogIssuers.map((item) => <option key={item.value} value={item.value}>{item.name} ({item.kind})</option>)}
             </select>
           </label>
           <label className="field">Preço de montagem / unidade<input inputMode="decimal" placeholder="Ex.: 150,00" value={draft.price} onChange={(event) => setDraft({ ...draft, price: event.target.value })} /></label>
-          <label className="field">Categoria<input maxLength={200} value={draft.category} onChange={(event) => setDraft({ ...draft, category: event.target.value })} /></label>
+          <label className="field">Categoria
+            <select aria-label="Categoria do equipamento" value={draft.category} onChange={(event) => setDraft({ ...draft, category: event.target.value })}>
+              <option value="">Selecione</option>
+              {draft.category && !equipmentCategories.some((item) => item.value === draft.category) &&
+                <option value={draft.category}>{draft.category} (categoria atual)</option>}
+              {equipmentCategories.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+            </select>
+          </label>
           <label className="field full">Questionário padrão do equipamento
             <select aria-label="Questionário padrão do equipamento" value={draft.questionnaireId ?? ""} onChange={(event) => setDraft({ ...draft, questionnaireId: event.target.value })}>
               <option value="">Sem padrão do modelo</option>
