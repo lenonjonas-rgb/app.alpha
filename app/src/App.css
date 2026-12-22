@@ -1254,10 +1254,9 @@ td .record-link strong {
 .equipment-brand-catalog td {
   overflow-wrap: anywhere;
 }
-.equipment-units-title {
-  padding: 20px 24px;
-  font-size: 14px;
-  font-weight: 500;
+.equipment-brand-catalog .row-actions .assembly-import,
+.equipment-brand-catalog .row-actions .assembly-import .section-heading {
+  margin: 0;
 }
 .equipment-selections {
   display: grid;

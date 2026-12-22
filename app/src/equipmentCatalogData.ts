@@ -1,4 +1,4 @@
-import { equipmentBrandSchema, equipmentModelSchema, getOrderDetails, makeId, validateDatabase } from "./domain";
+import { equipmentBrandSchema, equipmentModelSchema, generateEquipmentCode, getOrderDetails, makeId, validateDatabase } from "./domain";
 import type { Database, EquipmentBrand, EquipmentModel, EquipmentSelection } from "./domain";
 import { z } from "zod";
 
@@ -18,6 +18,8 @@ export function saveEquipmentModel(data: Database, input: EquipmentModel): Datab
     throw new Error("Selecione uma marca ativa.");
   if (model.questionnaireId && !data.questionnaires.some((item) => item.id === model.questionnaireId && !item.archived && item.display.equipment))
     throw new Error("Selecione um questionário ativo que permita resposta por equipamento.");
+  if (model.supplier && !model.code)
+    throw new Error("Informe o código do equipamento usado pelo fornecedor.");
   return validateDatabase({
     ...data,
     equipmentModels: data.equipmentModels.some((item) => item.id === model.id)
@@ -37,13 +39,45 @@ export function selectEquipmentModel(data: Database, modelId: string): Equipment
   };
 }
 
-export function generateEquipmentCode(equipment: Database["equipment"], reserved: Set<string> = new Set()) {
-  const existing = new Set(equipment.flatMap((item) => [item.serial.toUpperCase(), item.assetCode?.toUpperCase() ?? ""]));
-  for (let attempt = 0; attempt < 10; attempt++) {
-    const code = `EQ-${makeId().toUpperCase()}`;
-    if (!existing.has(code) && !reserved.has(code)) return code;
-  }
-  throw new Error("Não foi possível gerar um código único para o equipamento. Tente novamente.");
+export { generateEquipmentCode } from "./domain";
+
+export function proposalSearchKey(value: string) {
+  return value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+export function issuerNames(data: Database) {
+  return new Map<string, string>([
+    ...(data.finance.purchasing?.suppliers ?? []).map((item) => [`supplier:${item.id}`, item.name] as const),
+    ...data.clients.map((item) => [`client:${item.id}`, item.name] as const),
+  ]);
+}
+
+export function catalogRows(data: Database, query: string, archived: boolean) {
+  const brands = new Map(data.equipmentBrands.map((item) => [item.id, item]));
+  const issuers = issuerNames(data);
+  const search = proposalSearchKey(query);
+  return data.equipmentModels.map((model) => {
+    const brand = brands.get(model.brandId);
+    return { model, brand: brand?.name ?? "", brandArchived: !!brand?.archived, supplier: model.supplier ? issuers.get(model.supplier) ?? "" : "" };
+  }).filter((row) => (row.model.archived || row.brandArchived) === archived &&
+    proposalSearchKey([row.model.code, row.model.name, row.brand, row.model.line, row.model.category, row.supplier].join(" ")).includes(search))
+    .sort((a, b) => a.brand.localeCompare(b.brand, "pt-BR") || (a.model.line ?? "").localeCompare(b.model.line ?? "", "pt-BR") ||
+      a.model.name.localeCompare(b.model.name, "pt-BR"));
+}
+
+export function findOrCreateBrand(data: Database, name: string): { data: Database; brandId: string } {
+  const brandName = name.trim();
+  if (!brandName) throw new Error("Informe a marca do equipamento.");
+  const existing = data.equipmentBrands.find((item) => item.name.trim().toLocaleLowerCase("pt-BR") === brandName.toLocaleLowerCase("pt-BR"));
+  if (existing?.archived) throw new Error(`A marca ${existing.name} está arquivada. Restaure-a antes de cadastrar equipamentos nela.`);
+  if (existing) return { data, brandId: existing.id };
+  const brand = { id: makeId(), name: brandName, archived: false };
+  return { data: saveEquipmentBrand(data, brand), brandId: brand.id };
+}
+
+export function saveCatalogEquipment(data: Database, input: EquipmentModel, brandName: string): Database {
+  const { data: withBrand, brandId } = findOrCreateBrand(data, brandName);
+  return saveEquipmentModel(withBrand, { ...input, brandId });
 }
 
 const linksSchema = z.array(z.object({

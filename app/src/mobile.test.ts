@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { activityTotals, demoDatabase, getOrderDetails, shiftDay, validateDatabase } from "./domain";
+import { activityTotals, changeQuoteStatus, convertQuote, convertQuoteToSalesOrder, demoDatabase, getOrderDetails, shiftDay, validateDatabase } from "./domain";
 import type { Order } from "./domain";
 import { durationText, mobileSnapshotSchema, nativeRouteUrl, routeUrl, technicianAgendaOrders } from "./mobile";
 import * as mobile from "./mobile";
@@ -19,6 +19,22 @@ const archivedOrder: Order = {
 };
 
 describe("app técnico", () => {
+  it("carrega a OS e o orçamento vinculado mesmo sem receber seu pedido de venda", () => {
+    const data = demoDatabase();
+    const quoteId = data.quotes[0].id;
+    const approved = changeQuoteStatus(data, quoteId, "Aprovado", { userId: "owner", name: "Gestor" });
+    const complete = convertQuoteToSalesOrder(convertQuote(approved, quoteId), quoteId);
+    const quote = complete.quotes[0];
+    const payload = { ...complete, salesOrders: [] };
+    expect(quote.salesOrderId).not.toBe("");
+    const parse = () => mobileSnapshotSchema.parse({ revision: 1, name: "Técnico", role: "technician", payload });
+    expect(parse().payload.orders.some((order) => order.id === quote.orderId)).toBe(true);
+    expect(parse().payload.quotes).toContainEqual(quote);
+    expect(() => validateDatabase(payload)).toThrow("Orcamento com referencias invalidas.");
+    payload.quotes[0] = { ...quote, orderId: "os-inexistente" };
+    expect(parse).toThrow("Orcamento com referencias invalidas.");
+  });
+
   it("aceita o snapshot de cobrança da OS sem receber o cadastro privado dos contratos", () => {
     const payload = demoDatabase();
     const details = getOrderDetails(payload.orders[0]);

@@ -114,7 +114,7 @@ describe("sincronização da empresa", () => {
   it("só confirma o catálogo após a gravação e o reencontra ao carregar do servidor", async () => {
     await start();
     const client = demoDatabase().clients[0];
-    const input = { mode: "catalog" as const, company: `client:${client.id}`, clientId: client.id, quoteId: "",
+    const input = { mode: "catalog" as const, company: `client:${client.id}`, clientId: client.id, quoteId: "", brand: "Movement",
       rows: [{ code: "M-01", description: "Esteira", quantity: "", price: "150" }] };
     const pending = deferred<void>();
     server.rpc.mockImplementationOnce(async (_name, { p_payload }) => {

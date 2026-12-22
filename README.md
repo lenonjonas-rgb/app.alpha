@@ -30,7 +30,7 @@ npm --prefix app run build
 - Agenda em mes, semana, dia e lista; filtros, busca e criacao de OS por data.
 - Clientes: cadastro e edicao; ao informar um CNPJ valido, consulta automatica dos dados publicos disponiveis (nome, telefone, e-mail e endereco). CPF recebe validacao de digitos; consulta de dados pessoais exige um provedor autorizado e nao e feita por uma API publica aberta.
 - Equipamentos: cadastro e edicao com associacoes validadas.
-- Catalogo opcional de marcas e modelos, independente das unidades fisicas dos clientes, reutilizavel em tarefas e orcamentos de montagem, manutencao ou outro atendimento.
+- Cadastro unico de equipamentos (manual ou importado de propostas), com marca, linha, codigo e fornecedor opcionais e preco de montagem, reutilizavel em tarefas e orcamentos de montagem, manutencao ou outro atendimento.
 - OS: cadastro, edicao, agendamento, prioridade, tecnico, status, relato e historico.
 - Questionarios: catalogo reutilizavel com atualizacao automatica nas tarefas abertas, padrao por tipo de tarefa, respostas independentes por OS, fotos e assinaturas por pergunta.
 - Na criacao/edicao de OS, o campo Cliente oferece sugestoes enquanto voce digita partes do nome, CPF ou CNPJ, ignorando acentos e pontuacao. Selecione por clique ou com setas e Enter; somente um cliente cadastrado selecionado pode ser salvo, e os equipamentos acompanham o cliente escolhido.
@@ -74,6 +74,7 @@ Abra uma OS na agenda ou na lista e escolha **Mais informacoes**. A nova tela po
 - Despesas com cadastro, colaborador, tipo, data, valor, descricao e comprovante PNG/JPG/WebP/PDF/TXT de ate 500 KB; listagem, filtros e CSV.
 - Apontamento de horas derivado da sequencia de atividades da OS, com modo parcial ou somente finalizadas com check-out.
 - Relatorio de equipamentos com cliente, garantia, tarefas relacionadas e ultima visita registrada.
+- Em **Clientes**, filtre a lista pelo grupo (categoria). Em **Relatorios > Clientes**, combine cidade, categoria e situacao, agrupe a contagem por qualquer um desses campos e exporte o resumo filtrado em CSV. O total cadastrado inclui clientes sem OS. Preencha Cidade e UF no cadastro; enderecos antigos sem municipio identificavel aparecem em **Sem cidade informada**.
 - Resumo financeiro operacional distingue valores registrados em OS e despesas; nao representa faturamento, recebimento ou conciliacao.
 - Downloads CSV feitos no navegador. A tela informa que nao existe fila remota persistente nesta versao.
 - Formatos antigos de backup permanecem compativeis; despesas e valor por km recebem valores padrao ao importar.
@@ -107,7 +108,9 @@ Relatorios/CSV identificam equipamento, mostram nome do arquivo de foto e assina
 
 ## Marcas, modelos e unidades dos clientes
 
-Em **Equipamentos > Catalogo de marcas e modelos**, crie uma **Nova marca** e selecione-a. Dentro da marca, use **Novo modelo** para cadastrar nome, categoria e observacoes. Marcas e modelos podem ser editados, arquivados e restaurados. Arquivar impede novas selecoes, sem apagar unidades, tarefas ou orcamentos existentes.
+Em **Equipamentos > Cadastro de equipamentos** fica o cadastro unico de equipamentos: cadastros manuais (**Novo equipamento**) e importados de propostas (**Importar equipamentos da proposta**) geram o mesmo registro e aparecem na mesma lista, com codigo do fornecedor, nome/descricao, marca, linha, categoria, fornecedor e preco de montagem por unidade (estes tres ultimos opcionais no cadastro manual). Na importacao, informe a marca (existente ou nova) e o preco de cada equipamento novo; codigos ja cadastrados para o mesmo fornecedor sao ignorados e o mesmo codigo nao pode ser repetido para o mesmo fornecedor. O antigo catalogo separado de fornecedores e migrado automaticamente para este cadastro (a marca recebe o nome da empresa emitente). Use **Marcas** para renomear, arquivar ou restaurar marcas. Equipamentos podem ser editados, arquivados e restaurados; arquivar impede novas selecoes, sem apagar unidades, tarefas ou orcamentos existentes. A tela Equipamentos nao lista unidades dos clientes: o vinculo fica no cadastro de cada cliente.
+
+O **Orcamento de montagem por arquivo** usa os equipamentos cadastrados para o fornecedor escolhido e registra modelos e quantidades no orcamento. Quando o orcamento e **aprovado**, cada unidade e vinculada automaticamente ao cliente da montagem, com codigo unico; orcamentos em rascunho, enviados ou recusados nao alteram o cadastro do cliente. O mesmo vale para orcamentos manuais com modelos de finalidade Montagem.
 
 O modelo tambem possui **Linha**, independente da categoria (ex.: marca Konnen, linha Cardio, modelo Esteira E8, categoria Esteiras). Digite uma linha nova ou escolha uma sugestao ja utilizada na marca. Os seletores de catalogo seguem marca > linha > modelo; modelos antigos sem linha continuam acessiveis por **Sem linha cadastrada**.
 
@@ -119,11 +122,11 @@ Use **Criar tarefa** ao lado de uma unidade para preencher automaticamente clien
 
 Na criacao da OS, ao escolher um cliente com unidades cadastradas, o botao **Equipamentos** abre a lista completa com caixas de selecao e **Selecionar todos**. Para cada unidade marcada, escolha seu questionario; podem ser modelos diferentes ou o mesmo modelo com respostas independentes. O padrao do tipo de atendimento e sugerido quando permite resposta por equipamento. Apenas questionarios ativos com essa opcao habilitada aparecem. Com unidades selecionadas, o questionario e criado por unidade, sem duplicar um questionario geral na tarefa. Sem unidades, o questionario geral continua disponivel. Trocar o cliente limpa a selecao. Na edicao, questionarios e respostas existentes sao preservados; a remocao de uma unidade com questionario exige ajustar o vinculo em **Mais informacoes** primeiro.
 
-- **Unidade do cliente:** em **Novo equipamento**, a escolha de marca/modelo e opcional. Ao selecionar o modelo, nome e categoria sao preenchidos; informe o identificador/numero de serie e o cliente. E possivel cadastrar varias unidades do mesmo modelo, com series distintas, ou continuar cadastrando equipamentos manualmente, sem catalogo.
+- **Unidade do cliente:** vincule pelo cadastro do cliente (**Vincular equipamento**) ou pela aprovacao de um orcamento de montagem. Use **Editar** ao lado da unidade para informar numero de serie, garantia e observacoes.
 - **Tarefa e orcamento:** na criacao/edicao, use **Equipamentos do catalogo (opcional)**, selecione marca e modelo e clique em **Incluir modelo**. Informe quantidade e finalidade (Montagem, Manutencao ou Outro). Voce pode incluir varios modelos, sem exigir uma unidade fisica previamente cadastrada no cliente. A OS continua permitindo tambem o equipamento especifico do cliente e associacoes adicionais em **Mais informacoes > Equipamentos**.
 - Modelos indicam quais equipamentos serao atendidos; nao geram valores ou itens financeiros automaticamente. No orcamento, inclua produtos/servicos normalmente. Ao gerar a OS de um orcamento aprovado, os modelos, quantidades e finalidades sao copiados. A replica da OS preserva essa selecao sem copiar provas de execucao.
 - As selecoes aparecem nos documentos/impressao da OS e do orcamento, na exportacao textual da OS e nos detalhes do app tecnico. Nome/marca/categoria ficam registrados como uma copia no vinculo para preservar o historico; editar o catalogo nao renomeia automaticamente unidades ou documentos ja criados. Para substituir um modelo selecionado, remova-o e inclua o novo.
-- As novas colecoes e selecoes iniciam vazias em bases antigas e fazem parte do backup JSON e do payload da empresa. Nao e necessaria migracao SQL: o tecnico recebe os dados dos modelos vinculados nas tarefas/unidades, sem acesso ao catalogo completo. A selecao de modelo nao cria nem altera automaticamente o cadastro do cliente.
+- As novas colecoes e selecoes iniciam vazias em bases antigas e fazem parte do backup JSON e do payload da empresa. Nao e necessaria migracao SQL: o tecnico recebe os dados dos modelos vinculados nas tarefas/unidades, sem acesso ao catalogo completo. A selecao de modelo so altera o cadastro do cliente na aprovacao de orcamentos com finalidade Montagem.
 
 No cadastro do modelo em **Catalogo de marcas e modelos**, selecione o **Questionario padrao do equipamento**. Apenas questionarios ativos com resposta por equipamento podem ser vinculados. Ao selecionar uma unidade na Nova OS (inclusive **Selecionar todos** ou **Criar tarefa** pelo cliente), o padrao e consultado no modelo atual, inclusive para unidades vinculadas anteriormente. Cada unidade recebe suas proprias respostas. A escolha pode ser alterada somente naquela OS, sem mudar o catalogo. Sem padrao do modelo, permanece a sugestao compativel do tipo da tarefa; a escolha manual continua disponivel. Arquivar o questionario remove seu uso como padrao nos modelos, mas preserva os questionarios das tarefas. Para desabilitar resposta por equipamento, remova primeiro seus vinculos nos modelos.
 
@@ -288,6 +291,8 @@ Envios reais, check-in automatico e confirmacao de recebimento no aplicativo nao
 ## App Android dos tecnicos
 
 Aplicativo hibrido Capacitor 8, Android 7.0 ou superior, com interface dedicada em `https://app-alpha-theta.vercel.app/?tecnico=1`. O APK carrega a interface desse endereco HTTPS, recebendo as atualizacoes publicadas na Vercel. Os assets locais incluem uma tela de falha de conexao. **Internet e necessaria; nao ha fila offline e nenhum atendimento e registrado como sucesso antes de a RPC confirmar a gravacao.**
+
+O portal tecnico recebe os orcamentos vinculados as OS visiveis, mas nao recebe os pedidos de venda. Um orcamento convertido em OS e pedido de venda continua visivel na OS do tecnico; o painel de gestao continua validando o vinculo com o pedido.
 
 ### Preparar contas e tarefas
 

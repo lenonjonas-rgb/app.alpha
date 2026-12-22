@@ -32,6 +32,7 @@ import type {
 } from "./domain";
 import { errorMessage } from "./useDatabase";
 import { Modal } from "./components";
+import { clientMunicipality } from "./clientReporting";
 import { ClientPicker } from "./ClientPicker";
 import { useTechnicians } from "./useTechnicians";
 import { cloudEnabled } from "./supabase";
@@ -228,6 +229,7 @@ function ClientFormFields({ client }: { client?: Client }) {
   const [phone, setPhone] = useState(client?.phone ?? "");
   const [email, setEmail] = useState(client?.email ?? "");
   const [address, setAddress] = useState(client?.address ?? "");
+  const [municipality, setMunicipality] = useState(() => clientMunicipality(client));
   const [active, setActive] = useState(client?.active ?? true);
   const [lookup, setLookup] = useState<{
     document: string;
@@ -239,6 +241,7 @@ function ClientFormFields({ client }: { client?: Client }) {
   const cnpj = normalizeCnpj(document);
   const isCnpjInput = /[A-Z]/i.test(document) || digits.length > 11;
   const normalizedCnpj = isCnpjInput ? cnpj : "";
+  const originalCnpj = normalizeCnpj(client?.document ?? "");
   const currentLookup =
     lookup.document === normalizedCnpj ? lookup : { ...lookup, status: "idle" as const, message: "" };
 
@@ -260,6 +263,9 @@ function ClientFormFields({ client }: { client?: Client }) {
           if (registration.phone) setPhone(registration.phone);
           if (registration.email) setEmail(registration.email);
           if (registration.address) setAddress(registration.address);
+          const location = registration.addressDetails;
+          if (location?.city) setMunicipality((current) =>
+            current.city && normalizedCnpj === originalCnpj ? current : { city: location.city, state: location.state });
           setLookup({
             document: normalizedCnpj,
             status: "success",
@@ -284,7 +290,7 @@ function ClientFormFields({ client }: { client?: Client }) {
       window.clearTimeout(timeout);
       controller.abort();
     };
-  }, [normalizedCnpj, lookup.attempt]);
+  }, [normalizedCnpj, originalCnpj, lookup.attempt]);
 
   function retryCnpjLookup() {
     setLookup((current) => ({
@@ -375,6 +381,7 @@ function ClientFormFields({ client }: { client?: Client }) {
           <option>Academias</option>
           <option>Condominios</option>
           <option>Residencial</option>
+          <option>Revendedor</option>
           <option>Outros</option>
         </select>
       </label>
@@ -406,6 +413,16 @@ function ClientFormFields({ client }: { client?: Client }) {
           onChange={(event) => setAddress(event.target.value)}
           maxLength={300}
         />
+      </label>
+      <label className="field">
+        Cidade
+        <input name="city" value={municipality.city} maxLength={120}
+          onChange={(event) => setMunicipality({ ...municipality, city: event.target.value })} />
+      </label>
+      <label className="field">
+        UF
+        <input name="state" value={municipality.state} maxLength={2} pattern="[A-Za-z]{2}" title="Informe a sigla de dois caracteres"
+          onChange={(event) => setMunicipality({ ...municipality, state: event.target.value.toUpperCase() })} />
       </label>
       <label className="field">
         Situação
@@ -630,6 +647,8 @@ export function EditorModal({
               phone: getText(form, "phone"),
               email: getText(form, "email"),
               address: getText(form, "address"),
+              city: getText(form, "city"),
+              state: getText(form, "state"),
               group: getText(form, "group"),
               active: getText(form, "active") === "true",
             };

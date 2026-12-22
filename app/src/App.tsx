@@ -66,6 +66,7 @@ import {
 } from "./domain";
 import { downloadFile, errorMessage, useDatabase } from "./useDatabase";
 import { Badge, Empty, Modal } from "./components";
+import { clientReportOptions, matchesClientCategory } from "./clientReporting";
 import { DropdownMenu } from "./DropdownMenu";
 import type { DropdownAction } from "./DropdownMenu";
 import { GroupedNavigation } from "./GroupedNavigation";
@@ -78,6 +79,7 @@ import { UserSettings } from "./UserSettings";
 import { PasswordSettings } from "./PasswordSettings";
 import { TravelSettings } from "./TravelSettings";
 import { QuestionnaireCatalog } from "./QuestionnaireCatalog";
+import { catalogRows } from "./equipmentCatalogData";
 import { EquipmentBrandCatalog } from "./EquipmentBrandCatalog";
 import { AssemblyImportPanel } from "./AssemblyImportPanel";
 import { EquipmentSelectionSummary } from "./EquipmentModelPicker";
@@ -310,6 +312,7 @@ export default function App() {
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("Todos");
   const [clientFilter, setClientFilter] = useState("");
+  const [clientCategory, setClientCategory] = useState("");
   const [agendaMode, setAgendaMode] = useState("calendar");
   const [stockTab, setStockTab] = useState("products");
   const [inventoryProductId, setInventoryProductId] = useState<string | null>(null);
@@ -459,12 +462,7 @@ export default function App() {
       ),
     );
   const clients = database.clients.filter((item) =>
-    matches(item.name, item.phone, item.document, item.address),
-  );
-  const equipment = database.equipment.filter(
-    (item) =>
-      matches(item.name, item.serial, item.assetCode ?? "", clientName(item.clientId), item.model?.brand ?? "", item.model?.line ?? "", item.model?.name ?? "") &&
-      (!clientFilter || item.clientId === clientFilter),
+    matchesClientCategory(item, clientCategory) && matches(item.name, item.phone, item.document, item.address, item.group),
   );
   const products = database.products.filter(
     (item) =>
@@ -892,7 +890,7 @@ export default function App() {
                     : view === "clients"
                       ? `${database.clients.length} clientes cadastrados`
                       : view === "equipment"
-                        ? `${database.equipment.length} equipamentos cadastrados`
+                        ? `${database.equipmentModels.length} equipamentos cadastrados`
                         : view === "stock"
                           ? `${database.products.length} produtos · ${database.services.length} serviços`
                           : view === "quotes"
@@ -902,7 +900,7 @@ export default function App() {
                               : database.settings.company}
               </p>
             </div>
-            {view !== "settings" && view !== "reports" && view !== "questionnaires" && view !== "finance" && view !== "sales" &&
+            {view !== "settings" && view !== "reports" && view !== "questionnaires" && view !== "finance" && view !== "sales" && view !== "equipment" &&
               (view !== "stock" || stockTab === "products" || stockTab === "services") && (
               <button
                 className="button primary"
@@ -983,6 +981,15 @@ export default function App() {
                   />
                 </label>
                 <div className="toolbar-filters">
+                  {view === "clients" && (
+                    <select className="client-filter" aria-label="Filtrar categoria de clientes"
+                      value={clientCategory} onChange={(event) => setClientCategory(event.target.value)}>
+                      <option value="">Todas as categorias</option>
+                      {clientReportOptions(database.clients, "Categoria").map(({ key, label }) => (
+                        <option key={key} value={key}>{label}</option>
+                      ))}
+                    </select>
+                  )}
                   {(view === "orders" || view === "agenda") && (
                     <label className="select-filter">
                       <SlidersHorizontal size={15} />
@@ -1004,8 +1011,7 @@ export default function App() {
                       </select>
                     </label>
                   )}
-                  {(view === "equipment" ||
-                    view === "agenda" ||
+                  {(view === "agenda" ||
                     view === "orders") && (
                     <select
                       aria-label="Filtrar cliente"
@@ -1304,94 +1310,7 @@ export default function App() {
                 </div>
               )}
               {view === "equipment" && (
-                <>
-                <EquipmentBrandCatalog data={database} commit={commit} />
-                <AssemblyImportPanel data={database} commit={commit} mode="catalog" />
-                <h2 className="equipment-units-title">Unidades vinculadas aos clientes</h2>
-                <div className="table-scroll">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Equipamento</th>
-                        <th>Código / identificador</th>
-                        <th>Cliente</th>
-                        <th>Categoria</th>
-                        <th>Garantia</th>
-                        <th>Atendimentos</th>
-                        <th>
-                          <span className="sr-only">Ações</span>
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {equipment.map((item) => (
-                        <tr key={item.id}>
-                          <td>
-                            <div className="client-cell">
-                              <span className="equipment-avatar">
-                                <Wrench size={20} />
-                              </span>
-                              <button
-                                className="record-link"
-                                onClick={() => openEditor("equipment", item.id)}
-                              >
-                                <strong>{item.name}</strong>
-                                {item.model && <small>{item.model.brand}{item.model.line ? ` · ${item.model.line}` : ""} · {item.model.name}</small>}
-                              </button>
-                            </div>
-                          </td>
-                          <td className="equipment-code">{item.assetCode ?? item.serial}{item.assetCode && item.serial !== item.assetCode && <small>Série: {item.serial}</small>}</td>
-                          <td>{clientName(item.clientId)}</td>
-                          <td>
-                            <span className="tag">{item.category}</span>
-                          </td>
-                          <td>
-                            {item.warranty ? (
-                              <>
-                                <span
-                                  className={
-                                    item.warranty < today ? "overdue" : ""
-                                  }
-                                >
-                                  {displayDate(item.warranty)}
-                                </span>
-                                <small>
-                                  {item.warranty < today
-                                    ? "Expirada"
-                                    : "Vigente"}
-                                </small>
-                              </>
-                            ) : (
-                              "Não informada"
-                            )}
-                          </td>
-                          <td>
-                            {
-                              database.orders.filter(
-                                (order) => order.clientId === item.clientId && (order.equipmentId === item.id || getOrderDetails(order).equipmentIds.includes(item.id)),
-                              ).length
-                            }{" "}
-                            OS
-                          </td>
-                          <td>
-                            <button
-                              className="icon-button"
-                              title="Editar equipamento"
-                              aria-label={`Editar ${item.serial}`}
-                              onClick={() => openEditor("equipment", item.id)}
-                            >
-                              <Pencil size={16} />
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                  {!equipment.length && (
-                    <Empty title="Nenhum equipamento encontrado" />
-                  )}
-                </div>
-                </>
+                <EquipmentBrandCatalog data={database} commit={commit} query={query} />
               )}
               {view === "stock" && (
                 <>
@@ -1737,7 +1656,7 @@ export default function App() {
                     {view === "clients"
                       ? clients.length
                       : view === "equipment"
-                        ? equipment.length
+                        ? catalogRows(database, query, false).length
                         : view === "quotes"
                           ? quotes.length
                           : view === "stock"
@@ -1954,6 +1873,7 @@ export default function App() {
         commit={commit}
         onClose={() => setClientEquipmentId("")}
         onEdit={() => { const id = clientEquipmentId; setClientEquipmentId(""); openEditor("client", id); }}
+        onEditUnit={(id) => { setClientEquipmentId(""); openEditor("equipment", id); }}
         onCreateTask={(equipmentId) => {
           setEditor({ kind: "order", clientId: clientEquipmentId, equipmentId });
           setClientEquipmentId("");

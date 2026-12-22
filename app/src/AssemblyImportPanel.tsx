@@ -19,44 +19,17 @@ export function AssemblyImportPanel(props: Props) {
   const [notice, setNotice] = useState("");
   return <section className="assembly-import">
     <div className="section-heading">
-      {props.mode === "catalog" && <div>
-        <h2>Equipamentos de fornecedores</h2>
-        <p>{props.data.supplierEquipment.length} equipamento(s) com preço de montagem cadastrado, separados por empresa e código.</p>
-      </div>}
       <button type="button" className="button secondary" onClick={() => { setOpen(true); setNotice(""); }}>
         {props.mode === "catalog" ? "Importar equipamentos da proposta" : "Orçamento de montagem por arquivo"}
       </button>
     </div>
     {notice && <p role="status">{notice}</p>}
-    {props.mode === "catalog" && <SupplierEquipmentList data={props.data} />}
     {open && <ImportDialog {...props} onClose={() => setOpen(false)} onSaved={(id) => {
       setOpen(false);
-      setNotice(props.mode === "catalog" ? "Catálogo de montagem atualizado." : "Orçamento de montagem criado em rascunho.");
+      setNotice(props.mode === "catalog" ? "Equipamentos cadastrados." : "Orçamento de montagem criado em rascunho. Os equipamentos serão vinculados ao cliente quando ele for aprovado.");
       if (props.mode === "quote") props.onOpenQuote?.(id);
     }} />}
   </section>;
-}
-
-function SupplierEquipmentList({ data }: { data: Database }) {
-  const [query, setQuery] = useState("");
-  const names = new Map<string, string>([
-    ...(data.finance.purchasing?.suppliers ?? []).map((item) => [`supplier:${item.id}`, `${item.name} (Fornecedor)`] as const),
-    ...data.clients.map((item) => [`client:${item.id}`, `${item.name} (Cliente)`] as const),
-  ]);
-  const search = proposalSearchKey(query);
-  const items = data.supplierEquipment.map((item) => ({ ...item, issuer: names.get(item.company) ?? item.company }))
-    .filter((item) => proposalSearchKey(`${item.issuer} ${item.code} ${item.description}`).includes(search))
-    .sort((a, b) => a.issuer.localeCompare(b.issuer, "pt-BR") || a.code.localeCompare(b.code, "pt-BR", { numeric: true }));
-  if (!data.supplierEquipment.length) return <p>Nenhum equipamento de fornecedor cadastrado.</p>;
-  return <>
-    <label className="field">Buscar no catálogo de montagem
-      <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Empresa, código ou descrição" />
-    </label>
-    {items.length ? <div className="table-scroll assembly-table"><table aria-label="Catálogo de montagem">
-      <thead><tr><th>Empresa emitente</th><th>Código</th><th>Descrição</th><th>Montagem / unidade</th></tr></thead>
-      <tbody>{items.map((item) => <tr key={item.id}><td>{item.issuer}</td><td>{item.code}</td><td>{item.description}</td><td>{currency(item.assemblyPrice)}</td></tr>)}</tbody>
-    </table></div> : <p>Nenhum equipamento encontrado para essa busca.</p>}
-  </>;
 }
 
 function TableMapping({ source, onApply, disabled, mode }: { source: Source; onApply: (rows: ProposalRow[]) => void; disabled: boolean; mode: ImportMode }) {
@@ -93,6 +66,8 @@ function TableMapping({ source, onApply, disabled, mode }: { source: Source; onA
 
 function ImportDialog({ data, commit, mode, onClose, onSaved }: Props & { onClose: () => void; onSaved: (id: string) => void }) {
   const [company, setCompany] = useState("");
+  const [brand, setBrand] = useState("");
+  const [line, setLine] = useState("");
   const [query, setQuery] = useState("");
   const [clientId, setClientId] = useState("");
   const [clientQuery, setClientQuery] = useState("");
@@ -110,11 +85,15 @@ function ImportDialog({ data, commit, mode, onClose, onSaved }: Props & { onClos
   const matchingCodes = new Map<string, number>();
   if (mode === "quote") {
     const codes = new Set(rows.map((row) => supplierEquipmentKey("", row.code)));
-    for (const item of data.supplierEquipment) {
-      if (codes.has(supplierEquipmentKey("", item.code)))
-        matchingCodes.set(item.company, (matchingCodes.get(item.company) ?? 0) + 1);
+    for (const item of data.equipmentModels) {
+      if (item.code && item.supplier && codes.has(supplierEquipmentKey("", item.code)))
+        matchingCodes.set(item.supplier, (matchingCodes.get(item.supplier) ?? 0) + 1);
     }
   }
+  const chooseCompany = (value: string) => {
+    setCompany(value);
+    if (!brand.trim()) setBrand(companies.find((item) => item.value === value)?.name ?? "");
+  };
   const visibleCompanies = companies.filter((item) => item.value === company ||
     proposalSearchKey(`${item.name} ${item.document}`).includes(proposalSearchKey(query)));
   const visibleRows = mode === "catalog" ? newCatalogRows(data, company, rows) : rows;
@@ -153,7 +132,7 @@ function ImportDialog({ data, commit, mode, onClose, onSaved }: Props & { onClos
       if (names.size > 1) return;
       const detected = issuers.length && issuers.every((issuer) => issuer && issuer === issuers[0]) ? issuers[0] : "";
       setSuggestion(detected);
-      setCompany(detected);
+      chooseCompany(detected);
       setRows(drafts);
       setSources(tables);
       setReadText(extracted);
@@ -173,7 +152,7 @@ function ImportDialog({ data, commit, mode, onClose, onSaved }: Props & { onClos
     event.preventDefault();
     if (progress || saving) return;
     const quoteId = makeId();
-    const input = { mode, company, rows: visibleRows, clientId, quoteId };
+    const input = { mode, company, rows: visibleRows, clientId, quoteId, brand, line };
     setError("");
     setPendingRows(visibleRows);
     try {
@@ -208,7 +187,7 @@ function ImportDialog({ data, commit, mode, onClose, onSaved }: Props & { onClos
         <div className="form-grid">
           <label className="field">Buscar empresa emitente<input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Nome ou CPF/CNPJ" /></label>
           <label className="field">Empresa emitente *
-            <select required value={company} onChange={(event) => setCompany(event.target.value)}>
+            <select required value={company} onChange={(event) => chooseCompany(event.target.value)}>
               <option value="">Selecione uma empresa cadastrada</option>
               {visibleCompanies.map((item) => <option key={item.value} value={item.value}>{item.name} ({item.kind}) {item.document}
                 {!!matchingCodes.get(item.value) && ` — ${matchingCodes.get(item.value)} código(s) no catálogo`}
@@ -218,6 +197,16 @@ function ImportDialog({ data, commit, mode, onClose, onSaved }: Props & { onClos
               : suggestion && suggestion === company ? "Sugerida pelo arquivo. Confirme se é a emitente correta."
                 : "Escolha o fornecedor em Compras ou uma empresa ativa em Clientes."}</small>
           </label>
+          {mode === "catalog" && <>
+            <label className="field">Marca dos equipamentos *
+              <input required maxLength={160} list="assembly-import-brands" value={brand} onChange={(event) => setBrand(event.target.value)} placeholder="Ex.: Movement" />
+              <datalist id="assembly-import-brands">{data.equipmentBrands.filter((item) => !item.archived).map((item) => <option key={item.id} value={item.name} />)}</datalist>
+              <small>Escolha uma marca cadastrada ou digite uma nova.</small>
+            </label>
+            <label className="field">Linha dos equipamentos
+              <input maxLength={200} value={line} onChange={(event) => setLine(event.target.value)} placeholder="Opcional" />
+            </label>
+          </>}
           {mode === "quote" && <>
             <label className="field">Buscar cliente da montagem<input type="search" value={clientQuery} onChange={(event) => setClientQuery(event.target.value)} /></label>
             <label className="field">Cliente da montagem *<select required value={clientId} onChange={(event) => setClientId(event.target.value)}>
@@ -243,14 +232,14 @@ function ImportDialog({ data, commit, mode, onClose, onSaved }: Props & { onClos
               {mode === "quote" && <td><input aria-label={`Quantidade, linha ${index + 1}`} required type="number" min="1" max="10000" value={row.quantity} onChange={(event) => update(row.id, { quantity: event.target.value })} /></td>}
               <td>{mode === "catalog"
                 ? <input aria-label={`Preço da montagem, linha ${index + 1}`} inputMode="decimal" required placeholder="Ex.: 150,00" value={price} onChange={(event) => update(row.id, { price: event.target.value })} />
-                : existing ? <span title={existing.description}>{currency(existing.assemblyPrice)}</span>
-                  : <strong>{company ? "Não cadastrado para esta empresa" : "Selecione a empresa emitente"}</strong>}</td>
+                : existing?.assemblyPrice ? <span title={existing.name}>{currency(existing.assemblyPrice)}</span>
+                  : <strong>{!company ? "Selecione a empresa emitente" : existing ? "Sem preço de montagem no cadastro" : "Não cadastrado para esta empresa"}</strong>}</td>
               <td><button type="button" className="text-button" aria-label={`Remover linha ${index + 1}`} onClick={() => setRows((current) => current.filter((item) => item.id !== row.id))}>Remover</button></td>
             </tr>;
           })}</tbody>
         </table></div>}
         <p>{mode === "catalog" ? "Informe apenas o preço unitário da montagem. A quantidade do arquivo é ignorada, e equipamentos já cadastrados para a empresa não serão alterados."
-          : "O orçamento usa a descrição e o preço de montagem do catálogo, multiplicado pela quantidade. A OS só pode ser gerada após a aprovação."}</p>
+          : "O orçamento usa a descrição e o preço de montagem do cadastro, multiplicado pela quantidade. Ao aprovar, os equipamentos são vinculados ao cliente; a OS só pode ser gerada após a aprovação."}</p>
       </fieldset>
       <footer className="modal-footer">
         <button type="button" className="button secondary" disabled={!!progress || saving} onClick={onClose}>Cancelar</button>

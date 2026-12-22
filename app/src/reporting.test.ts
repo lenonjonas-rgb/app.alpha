@@ -14,8 +14,48 @@ import {
   questionnaireRows,
   summarizeOrders,
 } from "./reporting";
+import { clientMunicipality, clientReportOptions, defaultClientReportFilters, matchesClientCategory, summarizeClients } from "./clientReporting";
 
 describe("report calculations", () => {
+  it("counts clients without service orders and combines the city, category and status filters", () => {
+    const data = demoDatabase();
+    const client = data.clients[0];
+    const clients = [
+      { ...client, group: "Revendedor", city: "São José", state: "SC", active: true },
+      { ...client, id: "inactive", group: "Revendedor", address: "Rua 1 · Centro · SAO JOSE - SC · CEP 88100000", active: false },
+      { ...client, id: "other-state", group: "Revendedor", city: "São José", state: "SP", active: true },
+      { ...client, id: "unknown-city", group: "Academias", address: "Rua 2, 50", active: true },
+    ];
+    const filters = defaultClientReportFilters();
+    expect(summarizeClients(clients, filters, "Cidade")).toMatchObject({
+      total: 4, active: 3, inactive: 1, rows: [
+        { label: "São José - SC", total: 2, active: 1, inactive: 1 },
+        { label: "São José - SP", total: 1 },
+        { label: "Sem cidade informada", total: 1 },
+      ],
+    });
+    const city = clientReportOptions(clients, "Cidade").find(({ label }) => label === "São José - SC")!.key;
+    const group = clientReportOptions(clients, "Categoria").find(({ label }) => label === "Revendedor")!.key;
+    expect(clients.filter((item) => matchesClientCategory(item, group))).toHaveLength(3);
+    expect(summarizeClients(clients, { city, group, status: "Inativo" }, "Categoria")).toEqual({
+      total: 1, active: 0, inactive: 1,
+      rows: [{ label: "Revendedor", total: 1, active: 0, inactive: 1 }],
+    });
+    expect(summarizeClients(clients, filters, "Situação").rows.map(({ label, total }) => [label, total]))
+      .toEqual([["Ativo", 3], ["Inativo", 1]]);
+  });
+
+  it("persists the explicit municipality and does not infer a city from unstructured addresses", () => {
+    const data = demoDatabase();
+    const [client, ...others] = data.clients;
+    const address = "Rua 1 · São José - SC · CEP 88100000";
+    expect(clientMunicipality({ address })).toEqual({ city: "São José", state: "SC" });
+    expect(clientMunicipality({ address: "Rua 1, 50" })).toEqual({ city: "", state: "" });
+    const validated = validateDatabase({
+      ...data, clients: [{ ...client, address, city: "Itajaí", state: "sc" }, ...others],
+    });
+    expect(clientMunicipality(validated.clients[0])).toEqual({ city: "Itajaí", state: "SC" });
+  });
   it("monitors event dates and recorded technicians rather than the current order schedule", () => {
     const data = demoDatabase();
     const order = data.orders[0]!;

@@ -13,6 +13,7 @@ import {
   Plus,
   Receipt,
   Search,
+  Users,
   Wrench,
   X,
 } from "lucide-react";
@@ -31,6 +32,8 @@ import {
 import { downloadFile, errorMessage } from "./useDatabase";
 import { Empty, Modal } from "./components";
 import { DropdownMenu } from "./DropdownMenu";
+import { clientReportGroups, clientReportOptions, defaultClientReportFilters, summarizeClients } from "./clientReporting";
+import type { ClientReportGroup } from "./clientReporting";
 import {
   csvContent,
   defaultReportFilters,
@@ -54,6 +57,7 @@ import "./Reports.css";
 
 const reports = [
   { id: "dashboard", label: "Dashboard", icon: BarChart3 },
+  { id: "clients", label: "Clientes", icon: Users },
   { id: "finance", label: "Financeiro", icon: Receipt },
   { id: "tasks", label: "Tarefas", icon: ClipboardList },
   { id: "questionnaires", label: "Questionários", icon: FileText },
@@ -258,6 +262,9 @@ export function ReportsPanel({
   const [report, setReport] = useState<ReportId>("dashboard");
   const [filters, setFilters] = useState(defaultReportFilters);
   const [filtersOpen, setFiltersOpen] = useState(true);
+  const [clientFilters, setClientFilters] = useState(defaultClientReportFilters);
+  const [clientGroupBy, setClientGroupBy] = useState<ClientReportGroup>("Cidade");
+  const clientReport = useMemo(() => summarizeClients(data.clients, clientFilters, clientGroupBy), [data.clients, clientFilters, clientGroupBy]);
   const [finalizedOnly, setFinalizedOnly] = useState(false);
   const [questionnaire, setQuestionnaire] = useState("");
   const [expenseFormOpen, setExpenseFormOpen] = useState(false);
@@ -340,6 +347,14 @@ export function ReportsPanel({
     let name = `relatorio-${report}-${localDay()}.csv`;
     let csv = "";
     switch (report) {
+      case "clients":
+        name = `relatorio-clientes-${localDay()}.csv`;
+        csv = csvContent([clientGroupBy, "Total", "Ativos", "Inativos"], [
+          ...clientReport.rows.map(({ label, total, active, inactive }) =>
+            [/^[=+\-@\t\r\n]/.test(label) ? `'${label}` : label, total, active, inactive]),
+          ["Total geral", clientReport.total, clientReport.active, clientReport.inactive],
+        ]);
+        break;
       case "dashboard":
       case "tasks":
       case "finance":
@@ -531,6 +546,9 @@ export function ReportsPanel({
         <button className={`button ${report === "dashboard" ? "primary" : "secondary"}`}
           aria-current={report === "dashboard" ? "page" : undefined}
           onClick={() => selectReport("dashboard")}><BarChart3 size={16} />Dashboard</button>
+        <button className={`button ${report === "clients" ? "primary" : "secondary"}`}
+          aria-current={report === "clients" ? "page" : undefined}
+          onClick={() => selectReport("clients")}><Users size={16} />Clientes</button>
         {reportGroups.map((group) => <DropdownMenu key={group.label}
           label={group.ids.includes(report) ? reports.find((item) => item.id === report)!.label : group.label}
           accessibleLabel={`Relatórios: ${group.label}`} active={group.ids.includes(report)}
@@ -546,8 +564,8 @@ export function ReportsPanel({
           <div>
             <h2>{reports.find((item) => item.id === report)?.label}</h2>
             <p>
-              Dados calculados dos registros da empresa; período e filtros
-              aplicam-se aos relatórios operacionais.
+              {report === "clients" ? "Contagem de clientes cadastrados, mesmo sem ordens de serviço."
+                : "Dados calculados dos registros da empresa; período e filtros aplicam-se aos relatórios operacionais."}
             </p>
           </div>
           <div className="report-actions">
@@ -576,15 +594,48 @@ export function ReportsPanel({
           <button
             className="text-button"
             onClick={() => {
-              setFilters(defaultReportFilters());
-              setQuestionnaire("");
+              if (report === "clients") setClientFilters(defaultClientReportFilters());
+              else {
+                setFilters(defaultReportFilters());
+                setQuestionnaire("");
+              }
             }}
           >
             <X size={15} />
             Limpar
           </button>
         </div>
-        {filtersOpen && (
+        {filtersOpen && report === "clients" && (
+          <div className="report-filters">
+            <label className="field">Cidade
+              <select value={clientFilters.city} onChange={(event) => setClientFilters({ ...clientFilters, city: event.target.value })}>
+                <option value="">Todas</option>
+                {clientReportOptions(data.clients, "Cidade").map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+              </select>
+            </label>
+            <label className="field">Categoria
+              <select value={clientFilters.group} onChange={(event) => setClientFilters({ ...clientFilters, group: event.target.value })}>
+                <option value="">Todas</option>
+                {clientReportOptions(data.clients, "Categoria").map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+              </select>
+            </label>
+            <label className="field">Situação
+              <select value={clientFilters.status} onChange={(event) => setClientFilters({ ...clientFilters, status: event.target.value })}>
+                <option value="">Todas</option>
+                <option>Ativo</option><option>Inativo</option>
+              </select>
+            </label>
+            <label className="field">Agrupar por
+              <select value={clientGroupBy} onChange={(event) => {
+                const group = clientReportGroups.find((item) => item === event.target.value);
+                if (group) setClientGroupBy(group);
+              }}>
+                {clientReportGroups.map((group) => <option key={group}>{group}</option>)}
+              </select>
+            </label>
+          </div>
+        )}
+        {filtersOpen && report !== "clients" && (
           <div className="report-filters">
             <label className="field">
               De
@@ -727,6 +778,24 @@ export function ReportsPanel({
           </div>
         )}
 
+        {report === "clients" && (
+          <div className="report-content">
+            <div className="report-metrics compact">
+              <div className="report-metric"><small>Cadastrados na empresa</small><strong>{data.clients.length}</strong></div>
+              <div className="report-metric"><small>Total no filtro</small><strong>{clientReport.total}</strong></div>
+              <div className="report-metric"><small>Ativos no filtro</small><strong>{clientReport.active}</strong></div>
+              <div className="report-metric"><small>Inativos no filtro</small><strong>{clientReport.inactive}</strong></div>
+            </div>
+            {clientReport.rows.length ? <div className="table-scroll">
+              <table aria-label="Contagem de clientes">
+                <thead><tr><th>{clientGroupBy}</th><th>Total</th><th>Ativos</th><th>Inativos</th></tr></thead>
+                <tbody>{clientReport.rows.map(({ label, total, active, inactive }) => (
+                  <tr key={label}><th scope="row">{label}</th><td>{total}</td><td>{active}</td><td>{inactive}</td></tr>
+                ))}</tbody>
+              </table>
+            </div> : <Empty title="Nenhum cliente para os filtros selecionados" />}
+          </div>
+        )}
         {report === "travelCosts" && (
           <div className="report-content">
             <h3>Custos internos de deslocamento</h3>

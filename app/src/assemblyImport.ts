@@ -1,14 +1,13 @@
 import { z } from "zod";
 import { assemblyServiceId, localDay, makeId, nextCode, shiftDay, supplierEquipmentKey, supplierEquipmentSchema, validateDatabase } from "./domain";
-import type { Database, Line, Quote } from "./domain";
+import type { Database, EquipmentModel, EquipmentSelection, Line, Quote } from "./domain";
+import { findOrCreateBrand, proposalSearchKey, selectEquipmentModel } from "./equipmentCatalogData";
 
 export type ProposalRow = { code: string; description: string; quantity: string };
 export type AssemblyRow = ProposalRow & { price?: string };
 export type ImportMode = "catalog" | "quote";
 
-export function proposalSearchKey(value: string) {
-  return value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-}
+export { proposalSearchKey };
 
 export function proposalIssuers(data: Database) {
   return [
@@ -35,7 +34,8 @@ export function detectProposalIssuer(data: Database, text: string) {
 }
 
 export function catalogByCode(data: Database) {
-  return new Map(data.supplierEquipment.map((item) => [supplierEquipmentKey(item.company, item.code), item]));
+  return new Map(data.equipmentModels.filter((item) => item.code && item.supplier)
+    .map((item) => [supplierEquipmentKey(item.supplier!, item.code!), item]));
 }
 
 export function newCatalogRows<T extends AssemblyRow>(data: Database, company: string, rows: T[]): T[] {
@@ -66,16 +66,19 @@ const quoteRowSchema = catalogRowSchema.extend({
 });
 
 export function saveAssemblyImport(data: Database, input: {
-  mode: ImportMode; company: string; rows: AssemblyRow[]; clientId: string; quoteId: string;
+  mode: ImportMode; company: string; rows: AssemblyRow[]; clientId: string; quoteId: string; brand?: string; line?: string;
 }): Database {
   if (!proposalIssuers(data).some((item) => item.value === input.company))
     throw new Error("Selecione a empresa emitente da proposta.");
   if (input.rows.length < 1 || input.rows.length > 500)
     throw new Error("Informe de 1 a 500 linhas de equipamentos por importação.");
   const existingCatalog = catalogByCode(data);
-  const catalog = new Map(existingCatalog);
+  const models: EquipmentModel[] = [];
   const items = new Map<string, Line>();
+  const selections = new Map<string, EquipmentSelection>();
   const seenCatalog = new Set<string>();
+  let current = data, brandId = "";
+  if (input.mode === "catalog") ({ data: current, brandId } = findOrCreateBrand(data, input.brand ?? ""));
   for (const [index, raw] of input.rows.entries()) {
     if (input.mode === "catalog") {
       const code = supplierEquipmentSchema.shape.code.safeParse(raw.code);
@@ -87,7 +90,10 @@ export function saveAssemblyImport(data: Database, input: {
       const price = raw.price === undefined ? null : assemblyPriceCents(raw.price);
       if (!price) throw new Error(`Informe o preço unitário de montagem para ${code.data} (ex.: 150,00).`);
       seenCatalog.add(key);
-      catalog.set(key, { id: makeId(), company: input.company, code: row.data.code, description: row.data.description, assemblyPrice: price });
+      models.push({
+        id: makeId(), brandId, name: row.data.description, category: "", line: input.line?.trim() ?? "", notes: "",
+        archived: false, code: row.data.code, supplier: input.company, assemblyPrice: price,
+      });
       continue;
     }
     const row = quoteRowSchema.safeParse(raw);
@@ -96,21 +102,27 @@ export function saveAssemblyImport(data: Database, input: {
     const key = supplierEquipmentKey(input.company, code);
     const existing = existingCatalog.get(key);
     if (!existing) throw new Error(`Código ${code} não cadastrado para esta empresa. Cadastre-o antes de gerar o orçamento.`);
+    if (existing.archived || !data.equipmentBrands.some((brand) => brand.id === existing.brandId && !brand.archived))
+      throw new Error(`O equipamento ${code} está arquivado. Restaure-o antes de gerar o orçamento.`);
+    if (!existing.assemblyPrice) throw new Error(`Informe o preço de montagem do equipamento ${code} no cadastro.`);
     const previous = items.get(key);
     const count = quantity + (previous?.quantity ?? 0);
     if (count > 10000) throw new Error(`A quantidade total de ${code} excede 10.000.`);
     items.set(key, {
       id: previous?.id ?? makeId(), kind: "servico", referenceId: assemblyServiceId,
-      name: `Montagem — ${existing.code} · ${existing.description}`, quantity: count, price: existing.assemblyPrice,
+      name: `Montagem — ${existing.code} · ${existing.name}`, quantity: count, price: existing.assemblyPrice,
     });
+    selections.set(key, { ...selectEquipmentModel(data, existing.id), quantity: count, purpose: "Montagem" });
   }
-  if (input.mode === "catalog") return validateDatabase({ ...data, supplierEquipment: [...catalog.values()] });
+  if (input.mode === "catalog")
+    return models.length ? validateDatabase({ ...current, equipmentModels: [...current.equipmentModels, ...models] }) : data;
   if (!data.clients.some((client) => client.id === input.clientId && client.active))
     throw new Error("Selecione o cliente que receberá a montagem.");
   const date = localDay();
   const quote: Quote = {
     id: input.quoteId, code: nextCode(data.quotes, "ORC"), clientId: input.clientId, date, expires: shiftDay(date, 15),
-    status: "Rascunho", items: [...items.values()], discount: 0, notes: "", orderId: "", salesOrderId: "", equipmentModels: [],
+    status: "Rascunho", items: [...items.values()], discount: 0, notes: "", orderId: "", salesOrderId: "",
+    equipmentModels: [...selections.values()],
   };
   const services = data.services.some((service) => service.id === assemblyServiceId)
     ? data.services : [...data.services, { id: assemblyServiceId, name: "Montagem de equipamentos", price: 0 }];

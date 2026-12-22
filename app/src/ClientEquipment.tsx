@@ -6,12 +6,13 @@ import { clientEquipmentHistory, linkClientEquipment } from "./equipmentCatalogD
 import { questionAnswerText } from "./questionnaireAnswers";
 import { errorMessage } from "./useDatabase";
 
-export function ClientEquipment({ client, data, commit, onClose, onEdit, onCreateTask, onOpenOrder }: {
+export function ClientEquipment({ client, data, commit, onClose, onEdit, onEditUnit, onCreateTask, onOpenOrder }: {
   client: Client;
   data: Database;
   commit: (update: (current: Database) => Database) => void;
   onClose: () => void;
   onEdit: () => void;
+  onEditUnit?: (equipmentId: string) => void;
   onCreateTask: (equipmentId: string) => void;
   onOpenOrder: (orderId: string) => void;
 }) {
@@ -70,14 +71,14 @@ export function ClientEquipment({ client, data, commit, onClose, onEdit, onCreat
           </label>
         </div>
         <div className="table-scroll"><table>
-          <thead><tr><th>Selecionar</th><th>Equipamento</th><th>Categoria</th><th>Quantidade</th></tr></thead>
+          <thead><tr><th>Selecionar</th><th>Código</th><th>Equipamento</th><th>Categoria</th><th>Quantidade</th></tr></thead>
           <tbody>{models.filter((model) => line && JSON.stringify(model.line ?? "") === line).map((model) => <tr key={model.id}>
             <td><input type="checkbox" aria-label={`Selecionar ${model.name}`} checked={model.id in quantities}
               onChange={(event) => {
                 if (event.target.checked) setQuantities((current) => ({ ...current, [model.id]: 1 }));
                 else setQuantities((current) => Object.fromEntries(Object.entries(current).filter(([id]) => id !== model.id)));
               }} /></td>
-            <td>{model.name}</td><td>{model.category || "—"}</td>
+            <td>{model.code || "—"}</td><td>{model.name}</td><td>{model.category || "—"}</td>
             <td><input type="number" aria-label={`Quantidade de ${model.name}`} min={1} max={10000} step={1}
               required disabled={!(model.id in quantities)} value={quantities[model.id] ?? 1}
               onChange={(event) => setQuantities((current) => ({ ...current, [model.id]: Number(event.target.value) }))} /></td>
@@ -99,6 +100,7 @@ export function ClientEquipment({ client, data, commit, onClose, onEdit, onCreat
             <td>{unit.model?.brand || "Não informada"}</td><td>{unit.model?.line || "Sem linha"}</td><td>{unit.name}</td>
             <td><div className="row-actions">
               <button className="text-button" aria-label={`Histórico de ${unit.assetCode ?? unit.serial}`} onClick={() => setHistoryId(unit.id)}>Histórico</button>
+              {onEditUnit && <button className="text-button" aria-label={`Editar ${unit.assetCode ?? unit.serial}`} onClick={() => onEditUnit(unit.id)}>Editar</button>}
               <button className="text-button" aria-label={`Criar tarefa para ${unit.assetCode ?? unit.serial}`} onClick={() => onCreateTask(unit.id)} disabled={!client.active}>Criar tarefa</button>
             </div></td>
           </tr>)}</tbody>

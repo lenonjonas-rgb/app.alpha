@@ -1,97 +1,140 @@
 import { useState } from "react";
+import { AssemblyImportPanel } from "./AssemblyImportPanel";
 import { Modal } from "./components";
-import { makeId } from "./domain";
+import { currency, makeId } from "./domain";
 import type { Database, EquipmentBrand, EquipmentModel } from "./domain";
-import { saveEquipmentBrand, saveEquipmentModel } from "./equipmentCatalogData";
+import { assemblyPriceCents, proposalIssuers } from "./assemblyImport";
+import { catalogRows, issuerNames, saveCatalogEquipment, saveEquipmentBrand, saveEquipmentModel } from "./equipmentCatalogData";
 import { errorMessage } from "./useDatabase";
 
-export function EquipmentBrandCatalog({ data, commit }: {
-  data: Database; commit: (update: (data: Database) => Database) => void;
-}) {
-  const [brandId, setBrandId] = useState("");
-  const [brandDraft, setBrandDraft] = useState<EquipmentBrand | null>(null);
-  const [modelDraft, setModelDraft] = useState<EquipmentModel | null>(null);
+type Commit = (update: (data: Database) => Database) => void | Promise<void>;
+type Draft = EquipmentModel & { brandName: string; price: string };
+
+export function EquipmentBrandCatalog({ data, commit, query = "" }: { data: Database; commit: Commit; query?: string }) {
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [brandsOpen, setBrandsOpen] = useState(false);
   const [archived, setArchived] = useState(false);
   const [error, setError] = useState("");
-  const brand = data.equipmentBrands.find((item) => item.id === brandId);
-  function act(update: (current: Database) => Database) {
-    try { commit(update); setError(""); return true; }
+  const rows = catalogRows(data, query, archived);
+  const issuers = issuerNames(data);
+  async function act(update: (current: Database) => Database) {
+    try { await commit(update); setError(""); return true; }
     catch (cause) { setError(errorMessage(cause)); return false; }
   }
+  const edit = (model?: EquipmentModel) => {
+    setError("");
+    const base = model ?? { id: makeId(), brandId: "", name: "", line: "", category: "", notes: "", archived: false, code: "", supplier: "" };
+    setDraft({ ...base, brandName: data.equipmentBrands.find((item) => item.id === base.brandId)?.name ?? "",
+      price: base.assemblyPrice ? (base.assemblyPrice / 100).toFixed(2).replace(".", ",") : "" });
+  };
   return <section className="equipment-brand-catalog">
     <div className="section-heading">
-      <h2>Catálogo de marcas e modelos</h2>
-      <button className="button secondary" onClick={() => { setError(""); setBrandDraft({ id: makeId(), name: "", archived: false }); }}>Nova marca</button>
-    </div>
-    <p>Cadastre a marca e, dentro dela, seus modelos. O catálogo é independente das unidades dos clientes e seu uso é opcional.</p>
-    {error && <p className="error-message" role="alert">{error}</p>}
-    <label className="checkbox-field"><input type="checkbox" checked={archived} onChange={(event) => { setArchived(event.target.checked); setBrandId(""); }} />Mostrar marcas arquivadas</label>
-    <label className="field">Marca do catálogo
-      <select value={brandId} onChange={(event) => setBrandId(event.target.value)}>
-        <option value="">Selecione uma marca para cadastrar ou consultar modelos</option>
-        {data.equipmentBrands.filter((item) => item.archived === archived).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-      </select>
-    </label>
-    {brand && <>
-      <div className="row-actions">
-        <button className="button secondary" onClick={() => { setError(""); setBrandDraft({ ...brand }); }}>Editar marca</button>
-        <button className="button secondary" onClick={() => {
-          if (act((current) => saveEquipmentBrand(current, { ...brand, archived: !brand.archived })))
-            setArchived(!brand.archived);
-        }}>{brand.archived ? "Restaurar marca" : "Arquivar marca"}</button>
-        {!brand.archived && <button className="button primary" onClick={() => { setError(""); setModelDraft({ id: makeId(), brandId: brand.id, name: "", line: "", category: "", notes: "", archived: false }); }}>Novo modelo em {brand.name}</button>}
+      <div>
+        <h2>Cadastro de equipamentos</h2>
+        <p>{data.equipmentModels.length} equipamento(s) cadastrado(s). Cadastros manuais e importados pela proposta ficam juntos. Para vincular a um cliente, abra o cadastro do cliente.</p>
       </div>
-      <div className="table-scroll"><table>
-        <thead><tr><th>Modelo</th><th>Linha</th><th>Categoria</th><th>Questionário padrão</th><th>Observações</th><th>Ações</th></tr></thead>
-        <tbody>{data.equipmentModels.filter((item) => item.brandId === brand.id).map((model) => <tr key={model.id}>
-          <td>{model.name}{model.archived ? " (arquivado)" : ""}</td><td>{model.line || "Sem linha"}</td><td>{model.category || "—"}</td><td>{model.questionnaireId ? data.questionnaires.find((item) => item.id === model.questionnaireId)?.title ?? "Questionário indisponível" : "Sem padrão do modelo"}</td><td className="preserve-lines">{model.notes || "—"}</td>
-          <td>{!brand.archived && <>
-            <button className="text-button" onClick={() => { setError(""); setModelDraft({ ...model }); }}>Editar {model.name}</button>
-            <button className="text-button" onClick={() => act((current) => saveEquipmentModel(current, { ...model, archived: !model.archived }))}>{model.archived ? "Restaurar" : "Arquivar"} {model.name}</button>
-          </>}</td>
-        </tr>)}</tbody>
-      </table></div>
-      {!data.equipmentModels.some((item) => item.brandId === brand.id) && <p>Nenhum modelo cadastrado nesta marca.</p>}
-    </>}
-    {brandDraft && <Modal title={data.equipmentBrands.some((item) => item.id === brandDraft.id) ? "Editar marca" : "Nova marca"} onClose={() => setBrandDraft(null)}>
-      <form onSubmit={(event) => {
+      <div className="row-actions">
+        <button className="button primary" onClick={() => edit()}>Novo equipamento</button>
+        <AssemblyImportPanel data={data} commit={commit} mode="catalog" />
+        <button className="button secondary" onClick={() => { setError(""); setBrandsOpen(true); }}>Marcas</button>
+      </div>
+    </div>
+    {error && !draft && !brandsOpen && <p className="error-message" role="alert">{error}</p>}
+    <label className="checkbox-field"><input type="checkbox" checked={archived} onChange={(event) => setArchived(event.target.checked)} />Mostrar arquivados</label>
+    {rows.length ? <div className="table-scroll"><table aria-label="Cadastro de equipamentos">
+      <thead><tr><th>Código</th><th>Equipamento</th><th>Marca / linha</th><th>Categoria</th><th>Fornecedor</th><th>Montagem / unidade</th><th>Ações</th></tr></thead>
+      <tbody>{rows.map(({ model, brand, brandArchived, supplier }) => <tr key={model.id}>
+        <td className="equipment-code">{model.code || "—"}</td>
+        <td><button className="record-link" onClick={() => edit(model)}><strong>{model.name}</strong></button></td>
+        <td>{brand}{brandArchived ? " (marca arquivada)" : ""}{model.line ? ` · ${model.line}` : ""}</td>
+        <td>{model.category || "—"}</td>
+        <td>{supplier || "—"}</td>
+        <td>{model.assemblyPrice ? currency(model.assemblyPrice) : "—"}</td>
+        <td><div className="row-actions">
+          <button className="text-button" aria-label={`Editar ${model.name}`} onClick={() => edit(model)}>Editar</button>
+          {!brandArchived && <button className="text-button" aria-label={`${model.archived ? "Restaurar" : "Arquivar"} ${model.name}`}
+            onClick={() => void act((current) => saveEquipmentModel(current, { ...model, archived: !model.archived }))}>{model.archived ? "Restaurar" : "Arquivar"}</button>}
+        </div></td>
+      </tr>)}</tbody>
+    </table></div> : <p>{data.equipmentModels.length ? "Nenhum equipamento encontrado." : "Nenhum equipamento cadastrado. Use \"Novo equipamento\" ou importe uma proposta."}</p>}
+    {draft && <Modal title={data.equipmentModels.some((item) => item.id === draft.id) ? "Editar equipamento" : "Novo equipamento"} onClose={() => setDraft(null)}>
+      <form onSubmit={async (event) => {
         event.preventDefault();
-        if (act((current) => saveEquipmentBrand(current, brandDraft))) { setBrandId(brandDraft.id); setArchived(brandDraft.archived); setBrandDraft(null); }
-      }}>
-        <div className="modal-body">
-          {error && <p className="error-message" role="alert">{error}</p>}
-          <label className="field">Nome da marca *<input autoFocus required maxLength={160} value={brandDraft.name} onChange={(event) => setBrandDraft({ ...brandDraft, name: event.target.value })} /></label>
-        </div>
-        <footer className="modal-footer"><button type="button" className="button secondary" onClick={() => setBrandDraft(null)}>Cancelar</button><button className="button primary">Salvar marca</button></footer>
-      </form>
-    </Modal>}
-    {modelDraft && <Modal title={`Modelo de ${brand?.name ?? ""}`} onClose={() => setModelDraft(null)}>
-      <form onSubmit={(event) => {
-        event.preventDefault();
-        if (act((current) => saveEquipmentModel(current, modelDraft))) setModelDraft(null);
+        const { brandName, price, ...model } = draft;
+        const assemblyPrice = price.trim() ? assemblyPriceCents(price) : undefined;
+        if (assemblyPrice === null) { setError("Preço de montagem inválido. Use, por exemplo, 150,00."); return; }
+        const record = { ...model, code: model.code?.trim() ?? "", assemblyPrice };
+        if (await act((current) => saveCatalogEquipment(current, record, brandName))) setDraft(null);
       }}>
         <div className="modal-body form-grid">
           {error && <p className="error-message full" role="alert">{error}</p>}
-          <label className="field full">Nome do modelo *<input autoFocus required maxLength={160} value={modelDraft.name} onChange={(event) => setModelDraft({ ...modelDraft, name: event.target.value })} /></label>
-          <label className="field full">Linha do modelo
-            <input aria-label="Linha do modelo" list="equipment-model-lines" maxLength={200} value={modelDraft.line ?? ""} onChange={(event) => setModelDraft({ ...modelDraft, line: event.target.value })} />
-            <datalist id="equipment-model-lines">{[...new Set(data.equipmentModels.filter((item) => item.brandId === modelDraft.brandId).map((item) => item.line).filter(Boolean))].map((line) => <option key={line} value={line} />)}</datalist>
-            <small>Ex.: Cardio. Digite uma linha ou escolha uma já utilizada nesta marca.</small>
+          <label className="field full">Nome / descrição *<input autoFocus required maxLength={800} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
+          <label className="field">Marca *
+            <input required maxLength={160} list="equipment-catalog-brands" value={draft.brandName} onChange={(event) => setDraft({ ...draft, brandName: event.target.value })} />
+            <datalist id="equipment-catalog-brands">{data.equipmentBrands.filter((item) => !item.archived).map((item) => <option key={item.id} value={item.name} />)}</datalist>
+            <small>Escolha uma marca ou digite uma nova.</small>
           </label>
-          <label className="field full">Categoria do modelo<input maxLength={200} value={modelDraft.category} onChange={(event) => setModelDraft({ ...modelDraft, category: event.target.value })} /></label>
+          <label className="field">Linha
+            <input aria-label="Linha do modelo" list="equipment-model-lines" maxLength={200} value={draft.line ?? ""} onChange={(event) => setDraft({ ...draft, line: event.target.value })} />
+            <datalist id="equipment-model-lines">{[...new Set(data.equipmentModels.map((item) => item.line).filter(Boolean))].map((line) => <option key={line} value={line} />)}</datalist>
+          </label>
+          <label className="field">Código do fornecedor<input maxLength={100} value={draft.code ?? ""} onChange={(event) => setDraft({ ...draft, code: event.target.value })} /></label>
+          <label className="field">Fornecedor
+            <select value={draft.supplier ?? ""} onChange={(event) => setDraft({ ...draft, supplier: event.target.value })}>
+              <option value="">Não informado</option>
+              {draft.supplier && !proposalIssuers(data).some((item) => item.value === draft.supplier) &&
+                <option value={draft.supplier}>{issuers.get(draft.supplier) ?? "Empresa indisponível"} (inativo)</option>}
+              {proposalIssuers(data).map((item) => <option key={item.value} value={item.value}>{item.name} ({item.kind})</option>)}
+            </select>
+          </label>
+          <label className="field">Preço de montagem / unidade<input inputMode="decimal" placeholder="Ex.: 150,00" value={draft.price} onChange={(event) => setDraft({ ...draft, price: event.target.value })} /></label>
+          <label className="field">Categoria<input maxLength={200} value={draft.category} onChange={(event) => setDraft({ ...draft, category: event.target.value })} /></label>
           <label className="field full">Questionário padrão do equipamento
-            <select aria-label="Questionário padrão do equipamento" value={modelDraft.questionnaireId ?? ""} onChange={(event) => setModelDraft({ ...modelDraft, questionnaireId: event.target.value })}>
+            <select aria-label="Questionário padrão do equipamento" value={draft.questionnaireId ?? ""} onChange={(event) => setDraft({ ...draft, questionnaireId: event.target.value })}>
               <option value="">Sem padrão do modelo</option>
-              {modelDraft.questionnaireId && !data.questionnaires.some((item) => item.id === modelDraft.questionnaireId && !item.archived && item.display.equipment) &&
-                <option value={modelDraft.questionnaireId} disabled>Questionário indisponível — selecione outro</option>}
+              {draft.questionnaireId && !data.questionnaires.some((item) => item.id === draft.questionnaireId && !item.archived && item.display.equipment) &&
+                <option value={draft.questionnaireId} disabled>Questionário indisponível — selecione outro</option>}
               {data.questionnaires.filter((item) => !item.archived && item.display.equipment).map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
             </select>
-            <small>Aplicado automaticamente ao selecionar uma unidade deste modelo na OS, inclusive unidades já vinculadas aos clientes. Pode ser trocado somente naquela tarefa. Alterar este padrão não modifica tarefas existentes. Sem padrão do modelo, será sugerido o questionário do tipo da tarefa, quando compatível.</small>
+            <small>Aplicado automaticamente ao selecionar uma unidade deste modelo na OS. Pode ser trocado somente naquela tarefa.</small>
           </label>
-          <label className="field full">Observações do modelo<textarea maxLength={3000} value={modelDraft.notes} onChange={(event) => setModelDraft({ ...modelDraft, notes: event.target.value })} /></label>
+          <label className="field full">Observações<textarea maxLength={3000} value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} /></label>
         </div>
-        <footer className="modal-footer"><button type="button" className="button secondary" onClick={() => setModelDraft(null)}>Cancelar</button><button className="button primary">Salvar modelo</button></footer>
+        <footer className="modal-footer"><button type="button" className="button secondary" onClick={() => setDraft(null)}>Cancelar</button><button className="button primary">Salvar equipamento</button></footer>
       </form>
     </Modal>}
+    {brandsOpen && <BrandsDialog data={data} act={act} error={error} onClose={() => setBrandsOpen(false)} />}
   </section>;
+}
+
+function BrandsDialog({ data, act, error, onClose }: {
+  data: Database; act: (update: (current: Database) => Database) => Promise<boolean>; error: string; onClose: () => void;
+}) {
+  const [draft, setDraft] = useState<EquipmentBrand | null>(null);
+  return <Modal title="Marcas de equipamentos" onClose={onClose}>
+    <div className="modal-body">
+      {error && <p className="error-message" role="alert">{error}</p>}
+      {draft ? <form onSubmit={async (event) => {
+        event.preventDefault();
+        if (await act((current) => saveEquipmentBrand(current, draft))) setDraft(null);
+      }}>
+        <label className="field">Nome da marca *<input autoFocus required maxLength={160} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
+        <div className="row-actions"><button type="button" className="button secondary" onClick={() => setDraft(null)}>Cancelar</button><button className="button primary">Salvar marca</button></div>
+      </form> : <>
+        <button className="button secondary" onClick={() => setDraft({ id: makeId(), name: "", archived: false })}>Nova marca</button>
+        <div className="table-scroll"><table>
+          <thead><tr><th>Marca</th><th>Equipamentos</th><th>Ações</th></tr></thead>
+          <tbody>{data.equipmentBrands.toSorted((a, b) => a.name.localeCompare(b.name, "pt-BR")).map((brand) => <tr key={brand.id}>
+            <td>{brand.name}{brand.archived ? " (arquivada)" : ""}</td>
+            <td>{data.equipmentModels.filter((model) => model.brandId === brand.id).length}</td>
+            <td><div className="row-actions">
+              <button className="text-button" aria-label={`Editar marca ${brand.name}`} onClick={() => setDraft({ ...brand })}>Editar</button>
+              <button className="text-button" aria-label={`${brand.archived ? "Restaurar" : "Arquivar"} marca ${brand.name}`}
+                onClick={() => void act((current) => saveEquipmentBrand(current, { ...brand, archived: !brand.archived }))}>{brand.archived ? "Restaurar" : "Arquivar"}</button>
+            </div></td>
+          </tr>)}</tbody>
+        </table></div>
+      </>}
+    </div>
+  </Modal>;
 }

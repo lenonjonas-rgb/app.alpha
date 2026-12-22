@@ -44,6 +44,8 @@ const clientSchema = z.object({
   phone: z.string(),
   email: z.union([z.literal(""), z.email()]),
   address: z.string(),
+  city: z.string().trim().max(120).optional(),
+  state: z.string().trim().toUpperCase().regex(/^(?:[A-Z]{2})?$/).optional(),
   group: z.string(),
   active: z.boolean(),
 });
@@ -55,6 +57,9 @@ export const equipmentModelSchema = z.object({
   line: z.string().trim().max(200).optional(),
   notes: z.string().max(3000), archived: z.boolean().default(false),
   questionnaireId: z.string().optional(),
+  code: z.string().trim().max(100).optional(),
+  supplier: z.union([z.literal(""), z.string().regex(/^(supplier|client):.+$/)]).optional(),
+  assemblyPrice: z.number().int().nonnegative().max(100_000_000).optional(),
 });
 const equipmentModelSnapshotSchema = z.object({
   modelId: id, brandId: id, brand: text, name: text, category: z.string().max(200),
@@ -1253,13 +1258,39 @@ export function changeQuoteStatus(
           snapshot: quoteApprovalSnapshot(quote),
         }
       : undefined;
+  const installed = approval ? assemblyUnits(data, quote) : [];
   return validateDatabase({
     ...data,
+    equipment: [...data.equipment, ...installed],
     quotes: data.quotes.map((record) =>
       record.id === quoteId
         ? { ...record, status: next, ...(approval ? { approval } : {}) }
         : record,
     ),
+  });
+}
+
+export function generateEquipmentCode(equipment: Database["equipment"], reserved: Set<string> = new Set()) {
+  const existing = new Set(equipment.flatMap((item) => [item.serial.toUpperCase(), item.assetCode?.toUpperCase() ?? ""]));
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const code = `EQ-${makeId().toUpperCase()}`;
+    if (!existing.has(code) && !reserved.has(code)) return code;
+  }
+  throw new Error("Não foi possível gerar um código único para o equipamento. Tente novamente.");
+}
+
+export function assemblyUnits(data: Database, quote: Quote): Equipment[] {
+  const codes = new Set<string>();
+  return quote.equipmentModels.filter((selection) => selection.purpose === "Montagem").flatMap((selection) => {
+    const { quantity, purpose: _purpose, ...model } = selection;
+    return Array.from({ length: quantity }, () => {
+      const assetCode = generateEquipmentCode(data.equipment, codes);
+      codes.add(assetCode);
+      return {
+        id: makeId(), assetCode, serial: assetCode, clientId: quote.clientId, name: model.name,
+        category: model.category, warranty: "", notes: `Vinculado pela aprovação do ${quote.code}.`, model,
+      };
+    });
   });
 }
 
@@ -1319,8 +1350,44 @@ export function validateMobileDatabase(input: unknown): Database {
   return validateDatabaseDocument(input, "mobile");
 }
 
+function migrateSupplierEquipment(data: Database): Database {
+  if (!data.supplierEquipment.length) return data;
+  const normalize = (value: string) => value.trim().toLocaleLowerCase("pt-BR");
+  const issuerNames = new Map<string, string>([
+    ...(data.finance.purchasing?.suppliers ?? []).map((item) => [`supplier:${item.id}`, item.name] as const),
+    ...data.clients.map((item) => [`client:${item.id}`, item.name] as const),
+  ]);
+  const brands = [...data.equipmentBrands];
+  const models = [...data.equipmentModels];
+  const taken = new Set(models.flatMap((model) => model.code ? [supplierEquipmentKey(model.supplier ?? "", model.code)] : []));
+  for (const item of data.supplierEquipment) {
+    const key = supplierEquipmentKey(item.company, item.code);
+    if (taken.has(key)) continue;
+    taken.add(key);
+    const brandName = issuerNames.get(item.company) ?? "Fornecedor";
+    let brand = brands.find((entry) => normalize(entry.name) === normalize(brandName));
+    if (!brand) {
+      brand = { id: `brand-${item.company}`, name: brandName, archived: false };
+      brands.push(brand);
+    }
+    models.push({
+      id: models.some((model) => model.id === item.id) ? `model-${item.id}` : item.id,
+      brandId: brand.id, name: item.description, category: "", line: "", notes: "", archived: false,
+      code: item.code, supplier: item.company, assemblyPrice: item.assemblyPrice,
+    });
+  }
+  return { ...data, equipmentBrands: brands, equipmentModels: models, supplierEquipment: [] };
+}
+
+export function equipmentModelKey(model: Pick<EquipmentModel, "brandId" | "line" | "name" | "code" | "supplier">) {
+  const normalize = (value: string) => value.trim().toLocaleLowerCase("pt-BR");
+  return model.code
+    ? supplierEquipmentKey(model.supplier ?? "", model.code)
+    : JSON.stringify([model.brandId, normalize(model.line ?? ""), normalize(model.name)]);
+}
+
 function validateDatabaseDocument(input: unknown, scope: "company" | "mobile"): Database {
-  let data = databaseSchema.parse(input);
+  let data = migrateSupplierEquipment(databaseSchema.parse(input));
   if (!data.inventory) data = migrateInventory(data);
   validateFinance(data.finance, new Set(data.clients.map((item) => item.id)), new Map([
     ...data.orders.map((item) => [item.id, item.clientId] as const),
@@ -1361,16 +1428,17 @@ function validateDatabaseDocument(input: unknown, scope: "company" | "mobile"): 
     ...data.clients.map((client) => `client:${client.id}`),
     ...(data.finance.purchasing?.suppliers ?? []).map((supplier) => `supplier:${supplier.id}`),
   ]);
-  if (data.supplierEquipment.some((item) => !issuers.has(item.company)))
-    throw new Error("Equipamento de montagem com empresa emitente inválida.");
-  if (new Set(data.supplierEquipment.map((item) => supplierEquipmentKey(item.company, item.code))).size !== data.supplierEquipment.length)
-    throw new Error("Código de equipamento de montagem repetido para a mesma empresa.");
+  if (data.equipmentModels.some((model) => model.supplier && !issuers.has(model.supplier)))
+    throw new Error("Equipamento com fornecedor inválido.");
   if (new Set(data.equipmentBrands.map((brand) => normalizeName(brand.name))).size !== data.equipmentBrands.length)
     throw new Error("Já existe uma marca com este nome.");
   if (new Set(data.maintenanceEquipmentTypes.map((item) => normalizeName(item.name))).size !== data.maintenanceEquipmentTypes.length)
     throw new Error("Já existe um tipo de equipamento com este nome.");
-  if (new Set(data.equipmentModels.map((model) => JSON.stringify([model.brandId, normalizeName(model.line ?? ""), normalizeName(model.name)]))).size !== data.equipmentModels.length)
-    throw new Error("Já existe um modelo com este nome nesta marca e linha.");
+  const modelKeys = data.equipmentModels.map(equipmentModelKey);
+  if (new Set(modelKeys).size !== modelKeys.length)
+    throw new Error(data.equipmentModels.some((model, index) => model.code && modelKeys.indexOf(modelKeys[index]) !== index)
+      ? "Já existe um equipamento com este código para o mesmo fornecedor."
+      : "Já existe um modelo com este nome nesta marca e linha.");
   const assetCodes = data.equipment.flatMap((item) => item.assetCode ? [item.assetCode.toUpperCase()] : []);
   if (new Set(assetCodes).size !== assetCodes.length)
     throw new Error("Código de equipamento duplicado entre os clientes.");
@@ -1433,7 +1501,8 @@ function validateDatabaseDocument(input: unknown, scope: "company" | "mobile"): 
               (record) => record.id === item.referenceId,
             ),
         ) ||
-        (quote.salesOrderId &&
+        // The technician projection includes linked quotes, but not sales orders.
+        (scope === "company" && quote.salesOrderId &&
           !data.salesOrders.some((order) =>
             order.id === quote.salesOrderId && order.quoteId === quote.id &&
             order.clientId === quote.clientId)),

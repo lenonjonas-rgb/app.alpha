@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { convertQuote, changeQuoteStatus, demoDatabase, total, validateDatabase } from "./domain";
-import { AssemblyImportPanel } from "./AssemblyImportPanel";
+import { EquipmentBrandCatalog } from "./EquipmentBrandCatalog";
+import { saveCatalogEquipment } from "./equipmentCatalogData";
 import { detectProposalIssuer, newCatalogRows, saveAssemblyImport } from "./assemblyImport";
 import { mappedRows, parseProposalCsv, readPositionedProposal, tableDefaults } from "./proposalTables";
 
@@ -52,27 +53,51 @@ describe("importação de propostas de montagem", () => {
 
   it("ignora equipamentos cadastrados e deixa somente códigos novos para precificar", () => {
     const data = base();
-    const input = { mode: "catalog" as const, company, rows: [row], clientId: "", quoteId: "" };
+    const input = { mode: "catalog" as const, company, rows: [row], clientId: "", quoteId: "", brand: "Fábrica Padrão" };
     expect(() => saveAssemblyImport(data, { ...input, rows: [{ ...row, price: "" }] })).toThrow("preço unitário");
+    expect(() => saveAssemblyImport(data, { ...input, brand: " " })).toThrow("marca");
     const saved = saveAssemblyImport(data, input);
     const existing = { ...row, code: "0ab-1", description: "", quantity: "inválida", price: "" };
     expect(newCatalogRows(saved, company, [existing, row])).toEqual([]);
     const unchanged = saveAssemblyImport(saved, { ...input, rows: [existing] });
-    expect(unchanged.supplierEquipment).toEqual(saved.supplierEquipment);
+    expect(unchanged.equipmentModels).toEqual(saved.equipmentModels);
 
     const newRows = [{ ...row, code: "NEW-2", quantity: "" }, { ...row, code: "new-2", quantity: "inválida" }];
     expect(newCatalogRows(data, company, newRows)).toEqual([newRows[0]]);
     const added = saveAssemblyImport(data, { ...input, rows: newRows });
-    expect(added.supplierEquipment).toHaveLength(1);
-    expect(added.supplierEquipment[0]).toMatchObject({ code: "NEW-2", assemblyPrice: 12550 });
+    expect(added.equipmentModels).toHaveLength(1);
+    expect(added.equipmentModels[0]).toMatchObject({ code: "NEW-2", name: "Esteira", supplier: company, assemblyPrice: 12550 });
+    expect(added.equipmentBrands.map((item) => item.name)).toEqual(["Fábrica Padrão"]);
 
     const other = saveAssemblyImport(unchanged, { ...input, company: `client:${data.clients[0].id}` });
-    expect(other.supplierEquipment).toHaveLength(2);
+    expect(other.equipmentModels).toHaveLength(2);
+    expect(other.equipmentBrands).toHaveLength(1);
   });
 
-  it("cria apenas o orçamento de serviços e converte em instalação somente após aprovação", () => {
+  it("cadastro manual e importado usam o mesmo registro e não duplicam código do fornecedor", () => {
+    const data = base();
+    const manual = saveCatalogEquipment(data, {
+      id: "manual", brandId: "", name: "Esteira manual", category: "Cardio", notes: "", archived: false,
+      code: "0ab-1", supplier: company, assemblyPrice: 9000,
+    }, "Movement");
+    const imported = saveAssemblyImport(manual, { mode: "catalog", company, rows: [row, { ...row, code: "B-2" }], clientId: "", quoteId: "", brand: "movement" });
+    expect(imported.equipmentModels.map((item) => item.code)).toEqual(["0ab-1", "B-2"]);
+    expect(imported.equipmentBrands).toHaveLength(1);
+    expect(() => saveCatalogEquipment(imported, { ...imported.equipmentModels[1], id: "copy" }, "Outra")).toThrow("mesmo fornecedor");
+  });
+
+  it("migra o catálogo antigo de fornecedores para o cadastro único de equipamentos", () => {
+    const legacy = { ...base(), supplierEquipment: [{ id: "old", company, code: "A601", description: "Power Squat", assemblyPrice: 10000 }] };
+    const migrated = validateDatabase(JSON.parse(JSON.stringify(legacy)));
+    expect(migrated.supplierEquipment).toEqual([]);
+    expect(migrated.equipmentModels.at(-1)).toMatchObject({ id: "old", code: "A601", name: "Power Squat", supplier: company, assemblyPrice: 10000 });
+    expect(migrated.equipmentBrands.find((item) => item.id === migrated.equipmentModels.at(-1)!.brandId)?.name).toBe("Fábrica Padrão");
+    expect(validateDatabase(JSON.parse(JSON.stringify(migrated)))).toEqual(migrated);
+  });
+
+  it("cria apenas o orçamento de serviços e vincula os equipamentos ao cliente somente após aprovação", () => {
     const data = base(), clientId = data.clients[0].id;
-    const catalog = saveAssemblyImport(data, { mode: "catalog", company, rows: [row], clientId, quoteId: "" });
+    const catalog = saveAssemblyImport(data, { mode: "catalog", company, rows: [row], clientId, quoteId: "", brand: "Fábrica Padrão" });
     const input = { mode: "quote" as const, company, clientId, quoteId: "assembly-quote", rows: [
       { ...row, price: "999" }, { ...row, quantity: "3" },
     ] };
@@ -81,28 +106,36 @@ describe("importação de propostas de montagem", () => {
     const quote = drafted.quotes.at(-1)!;
     expect(quote).toMatchObject({ status: "Rascunho", clientId, orderId: "" });
     expect(quote.items).toMatchObject([{ kind: "servico", quantity: 5, price: 12550 }]);
+    expect(quote.equipmentModels).toMatchObject([{ name: "Esteira", quantity: 5, purpose: "Montagem" }]);
     expect(total(quote)).toBe(62750);
     expect(drafted.orders).toEqual(data.orders);
+    expect(drafted.equipment).toEqual(data.equipment);
     expect(() => convertQuote(drafted, quote.id)).toThrow("Aprove");
+    const refused = changeQuoteStatus(drafted, quote.id, "Recusado", { userId: "owner", name: "Gestor" });
+    expect(refused.equipment).toEqual(data.equipment);
     const approved = changeQuoteStatus(drafted, quote.id, "Aprovado", { userId: "owner", name: "Gestor" });
+    const units = approved.equipment.slice(data.equipment.length);
+    expect(units).toHaveLength(5);
+    expect(units.every((unit) => unit.clientId === clientId && unit.name === "Esteira" && unit.model?.modelId === catalog.equipmentModels.at(-1)!.id)).toBe(true);
+    expect(new Set(units.map((unit) => unit.assetCode)).size).toBe(5);
     const installed = convertQuote(approved, quote.id);
     expect(installed.orders.at(-1)).toMatchObject({ clientId, type: "Instalacao", notes: expect.stringContaining("5 x Montagem") });
+    expect(installed.equipment).toEqual(approved.equipment);
     expect(() => convertQuote(installed, quote.id)).toThrow("ja possui");
   });
 
-  it("lista os equipamentos cadastrados com seus emitentes, mesmo quando um emitente está inativo", () => {
+  it("lista cadastros manuais e importados na mesma tabela, mesmo com fornecedor inativo", () => {
     const data = base();
-    const client = data.clients[0];
-    const input = { mode: "catalog" as const, company, rows: [row], clientId: "", quoteId: "" };
-    const catalog = saveAssemblyImport(saveAssemblyImport(data, input), {
-      ...input, company: `client:${client.id}`, rows: [{ ...row, code: "M-02", description: "Bicicleta" }],
-    });
+    const manual = saveCatalogEquipment(data, {
+      id: "manual", brandId: "", name: "Bicicleta manual", category: "", notes: "", archived: false,
+    }, "Movement");
+    const catalog = saveAssemblyImport(manual, { mode: "catalog", company, rows: [row], clientId: "", quoteId: "", brand: "Fábrica Padrão" });
     catalog.finance.purchasing!.suppliers[0].active = false;
-    const html = renderToStaticMarkup(createElement(AssemblyImportPanel, { data: catalog, mode: "catalog", commit: () => {} }));
-    expect(html).toContain("Fábrica Padrão (Fornecedor)");
+    const html = renderToStaticMarkup(createElement(EquipmentBrandCatalog, { data: catalog, commit: () => {} }));
+    expect(html).toContain("Bicicleta manual");
     expect(html).toContain("0AB-1");
-    expect(html).toContain(`${client.name} (Cliente)`);
-    expect(html).toContain("Bicicleta");
+    expect(html).toContain("Fábrica Padrão");
     expect(html).toContain("125,50");
+    expect(html).not.toContain("Unidades vinculadas");
   });
 });
