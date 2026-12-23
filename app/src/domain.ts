@@ -158,6 +158,15 @@ const productSchema = z.object({
 });
 const serviceSchema = z.object({ id, name: text, price: money });
 export const assemblyServiceId = "alpha-equipment-assembly";
+// Manual quote lines ("Outras despesas") reuse the service flow with a fixed reference.
+export const otherExpenseServiceId = "alpha-other-expense";
+export const isOtherExpense = (item: { kind: string; referenceId: string }) =>
+  item.kind === "servico" && item.referenceId === otherExpenseServiceId;
+export function withOtherExpenseService(services: Service[], lines: Line[]): Service[] {
+  return lines.some(isOtherExpense) && !services.some((service) => service.id === otherExpenseServiceId)
+    ? [...services, { id: otherExpenseServiceId, name: "Outras despesas", price: 0 }]
+    : services;
+}
 export const supplierEquipmentKey = (company: string, code: string) =>
   JSON.stringify([company, code.normalize("NFKC").trim().toUpperCase()]);
 export const supplierEquipmentSchema = z.object({

@@ -37,6 +37,8 @@ import {
   subtotal,
   total,
   validateDatabase,
+  otherExpenseServiceId,
+  withOtherExpenseService,
 } from "./domain";
 import { billSalesOrder, previewSalesOrderBilling, reverseSalesOrderBilling, salesOrderInvoices, saveBankAccount } from "./finance";
 
@@ -435,6 +437,18 @@ describe("orcamentos e OS", () => {
     const quote = demoDatabase().quotes[0];
     expect(subtotal(quote.items)).toBe(43500);
     expect(total({ ...quote, discount: 3500 })).toBe(40000);
+  });
+  it("aceita outras despesas com nome e valor manuais no orçamento", () => {
+    const data = demoDatabase();
+    const quote = data.quotes[0];
+    const expense = { id: "expense", kind: "servico" as const, referenceId: otherExpenseServiceId, name: "Hospedagem", quantity: 1, price: 25000 };
+    const items = [...quote.items, expense];
+    expect(() => validateDatabase({ ...data, quotes: [{ ...quote, items }] })).toThrow();
+    const services = withOtherExpenseService(data.services, items);
+    expect(services.filter((service) => service.id === otherExpenseServiceId)).toHaveLength(1);
+    expect(withOtherExpenseService(services, items)).toBe(services);
+    const saved = validateDatabase({ ...data, services, quotes: [{ ...quote, items }] });
+    expect(subtotal(saved.quotes[0].items)).toBe(43500 + 25000);
   });
   describe("pedidos de venda", () => {
     function draftInput(data: ReturnType<typeof demoDatabase>) {

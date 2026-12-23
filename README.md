@@ -37,7 +37,7 @@ npm --prefix app run build
 - Conflitos de horario do mesmo tecnico bloqueados no formulario de OS.
 - Produtos e servicos: cadastro, edicao, precos, custos e alerta de estoque minimo.
 - Estoque: livro de movimentacoes por deposito, saldos fisico/reservado/disponivel, transferencias internas, contagem fisica com justificativa, custo medio movel por produto e bloqueio de saldo negativo. Cada movimento guarda o custo unitario e a media vigentes; compras recalculam a media ponderada pelo saldo total do produto, e pecas de OS sao reservadas ao iniciar/check-in e baixadas ao finalizar/check-out.
-- Orcamentos: itens, quantidades, desconto em reais, validade, status e geracao unica de OS apos aprovacao.
+- Orcamentos: itens, quantidades, desconto em reais, validade, status e geracao unica de OS apos aprovacao. Alem de produtos e servicos, o editor permite incluir **Outras despesas** (Produto ou servico > Outros), com descricao e valor digitados manualmente; elas entram no total como servico e a descricao pode ser editada na lista.
 - OS e orcamentos com visualizacao de documento e estilos de impressao.
 - Configuracoes da empresa, logo PNG/JPG/WebP de ate 1 MB e tecnico padrao.
 - Backup JSON, importacao validada e recuperacao sem sobrescrever automaticamente dados invalidos.

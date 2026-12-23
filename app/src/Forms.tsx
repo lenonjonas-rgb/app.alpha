@@ -16,6 +16,9 @@ import {
   servicePointSchema,
   assemblySiteSnapshot,
   mergeAssemblySelections,
+  isOtherExpense,
+  otherExpenseServiceId,
+  withOtherExpenseService,
   splitAssemblySelections,
   shiftDay,
   subtotal,
@@ -503,6 +506,8 @@ export function EditorModal({
     },
   );
   const [catalogId, setCatalogId] = useState(() => savedFormValue(savedDraft, "catalogId", ""));
+  const [expenseName, setExpenseName] = useState("");
+  const [expensePrice, setExpensePrice] = useState("");
   const [orderType, setOrderType] = useState<Order["type"]>(() => {
     const saved = savedFormValue(savedDraft, "type", data.orders.find((record) => record.id === editor.id)?.type ?? "Corretiva");
     return orderTypes.find((type) => type === saved) ?? "Corretiva";
@@ -883,7 +888,11 @@ export function EditorModal({
               equipmentModels: mergeAssemblySelections(lines, selectedModels, hiddenAssemblyModels),
               ...(assemblyClientId && assemblyClientId !== quoteClientId ? { assemblyClientId } : {}),
             };
-            return { ...current, quotes: upsert(current.quotes, record) };
+            return {
+              ...current,
+              services: withOtherExpenseService(current.services, lines),
+              quotes: upsert(current.quotes, record),
+            };
           }
           default:
             return current;
@@ -897,8 +906,31 @@ export function EditorModal({
     } finally { setTravelBusy(false); }
   }
 
+  const expenseValue = Number(expensePrice.replace(",", "."));
+  const expenseReady = catalogId !== "despesa" ||
+    (expenseName.trim().length > 0 && expensePrice.trim() !== "" &&
+      Number.isFinite(expenseValue) && expenseValue >= 0 && expenseValue <= 1000000);
+
   function addLine() {
     if (!catalogId) return;
+    if (catalogId === "despesa") {
+      if (!expenseReady) return;
+      setLines((previous) => [
+        ...previous,
+        {
+          id: makeId(),
+          kind: "servico",
+          referenceId: otherExpenseServiceId,
+          name: expenseName.trim().slice(0, 1000),
+          quantity: 1,
+          price: Math.round(expenseValue * 100),
+        },
+      ]);
+      setExpenseName("");
+      setExpensePrice("");
+      setCatalogId("");
+      return;
+    }
     const [kind, referenceId] = catalogId.split(":");
     const selected = (kind === "produto" ? data.products : data.services).find(
       (item) => item.id === referenceId,
@@ -1408,19 +1440,48 @@ export function EditorModal({
                           ))}
                         </optgroup>
                         <optgroup label="Serviços">
-                          {data.services.map((item) => (
+                          {data.services.filter((item) => item.id !== otherExpenseServiceId).map((item) => (
                             <option key={item.id} value={`servico:${item.id}`}>
                               {item.name} · {currency(item.price)}
                             </option>
                           ))}
                         </optgroup>
+                        <optgroup label="Outros">
+                          <option value="despesa">Outras despesas (nome e valor manuais)</option>
+                        </optgroup>
                       </select>
                     </label>
+                    {catalogId === "despesa" && (
+                      <>
+                        <label className="field">
+                          Descrição da despesa
+                          <input
+                            aria-label="Descrição da despesa"
+                            maxLength={1000}
+                            placeholder="Ex.: Frete, hospedagem, pedágio"
+                            value={expenseName}
+                            onChange={(event) => setExpenseName(event.target.value)}
+                          />
+                        </label>
+                        <label className="field">
+                          Valor (R$)
+                          <input
+                            aria-label="Valor da despesa"
+                            type="number"
+                            min="0"
+                            max="1000000"
+                            step="0.01"
+                            value={expensePrice}
+                            onChange={(event) => setExpensePrice(event.target.value)}
+                          />
+                        </label>
+                      </>
+                    )}
                     <button
                       className="button secondary"
                       type="button"
                       onClick={addLine}
-                      disabled={!catalogId}
+                      disabled={!catalogId || !expenseReady}
                     >
                       <Plus size={16} />
                       Incluir
@@ -1432,9 +1493,27 @@ export function EditorModal({
                   {lines.map((item) => (
                     <div className="quote-line" key={item.id}>
                       <div>
-                        <strong>{item.name}</strong>
+                        {isOtherExpense(item) ? (
+                          <input
+                            aria-label={`Descrição de ${item.name}`}
+                            maxLength={1000}
+                            required
+                            value={item.name}
+                            onChange={(event) =>
+                              setLines((previous) =>
+                                previous.map((record) =>
+                                  record.id === item.id
+                                    ? { ...record, name: event.target.value }
+                                    : record,
+                                ),
+                              )
+                            }
+                          />
+                        ) : (
+                          <strong>{item.name}</strong>
+                        )}
                         <small>
-                          {item.kind === "produto" ? "Peça" : "Serviço"}
+                          {isOtherExpense(item) ? "Outras despesas" : item.kind === "produto" ? "Peça" : "Serviço"}
                         </small>
                       </div>
                       <label className="field">
