@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { convertQuote, changeQuoteStatus, demoDatabase, total, validateDatabase } from "./domain";
+import { convertQuote, changeQuoteStatus, demoDatabase, getOrderDetails, total, validateDatabase } from "./domain";
 import { EquipmentBrandCatalog } from "./EquipmentBrandCatalog";
 import { saveCatalogEquipment } from "./equipmentCatalogData";
 import { detectProposalIssuer, newCatalogRows, proposalIssuers, saveAssemblyImport } from "./assemblyImport";
@@ -132,6 +132,7 @@ describe("importação de propostas de montagem", () => {
     expect(new Set(units.map((unit) => unit.assetCode)).size).toBe(5);
     const installed = convertQuote(approved, quote.id);
     expect(installed.orders.at(-1)).toMatchObject({ clientId, type: "Instalacao", notes: expect.stringContaining("5 x Montagem") });
+    expect(getOrderDetails(installed.orders.at(-1)!).equipmentModels).toEqual([]);
     expect(installed.equipment).toEqual(approved.equipment);
     expect(() => convertQuote(installed, quote.id)).toThrow("ja possui");
   });

@@ -2334,7 +2334,10 @@ export function convertQuote(data: Database, quoteId: string): Database {
     status: "Aberta",
     details: orderDetailsSchema.parse({
       createdAt: new Date().toISOString(), ...defaultQuestionnaires(data, orderType),
-      equipmentModels: structuredClone(quote.equipmentModels),
+      // Assembly-import items already list these models (with code and price) in the OS notes.
+      equipmentModels: structuredClone(quote.equipmentModels.filter((selection) => !quote.items.some((item) =>
+        item.kind === "servico" && item.referenceId === assemblyServiceId && selection.purpose === "Montagem" &&
+        item.quantity === selection.quantity && item.name.startsWith("Montagem — ") && item.name.endsWith(` · ${selection.name}`)))),
     }),
     notes: `${quote.notes}\n\n${quote.items.map((item) => `${item.quantity} x ${item.name}: ${currency(item.price)}`).join("\n")}\nTotal: ${currency(total(quote))}`,
     history: [
