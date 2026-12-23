@@ -2,6 +2,7 @@ import { z } from "zod";
 import { assemblyServiceId, localDay, makeId, nextCode, shiftDay, supplierEquipmentKey, supplierEquipmentSchema, validateDatabase } from "./domain";
 import type { Database, EquipmentModel, EquipmentSelection, Line, Quote } from "./domain";
 import { findOrCreateBrand, proposalSearchKey, selectEquipmentModel } from "./equipmentCatalogData";
+import { detectEquipmentCategory } from "./equipmentCategories";
 
 export type ProposalRow = { code: string; description: string; quantity: string };
 export type AssemblyRow = ProposalRow & { price?: string };
@@ -115,7 +116,7 @@ export function saveAssemblyImport(data: Database, input: {
       if (!price) throw new Error(`Informe o preço unitário de montagem para ${code.data} (ex.: 150,00).`);
       seenCatalog.add(key);
       models.push({
-        id: makeId(), brandId, name: row.data.description, category: "", line: input.line?.trim() ?? "", notes: "",
+        id: makeId(), brandId, name: row.data.description, category: detectEquipmentCategory(row.data.description), line: input.line?.trim() ?? "", notes: "",
         archived: false, code: row.data.code, supplier: input.company, assemblyPrice: price,
       });
       continue;

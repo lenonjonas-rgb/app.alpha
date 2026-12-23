@@ -1,6 +1,7 @@
 import { equipmentBrandSchema, equipmentModelSchema, generateEquipmentCode, getOrderDetails, localDay, makeId, validateDatabase } from "./domain";
 import type { Database, EquipmentBrand, EquipmentModel, EquipmentSelection } from "./domain";
 import { maintenanceContractLifecycle } from "./maintenanceContracts";
+import { detectEquipmentCategory } from "./equipmentCategories";
 import { z } from "zod";
 
 export function saveEquipmentBrand(data: Database, input: EquipmentBrand): Database {
@@ -78,7 +79,7 @@ export function findOrCreateBrand(data: Database, name: string): { data: Databas
 
 export function saveCatalogEquipment(data: Database, input: EquipmentModel, brandName: string): Database {
   const { data: withBrand, brandId } = findOrCreateBrand(data, brandName);
-  return saveEquipmentModel(withBrand, { ...input, brandId });
+  return saveEquipmentModel(withBrand, { ...input, brandId, category: input.category || detectEquipmentCategory(input.name) });
 }
 
 const linksSchema = z.array(z.object({

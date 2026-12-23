@@ -5,17 +5,13 @@ import { currency, makeId } from "./domain";
 import type { Database, EquipmentBrand, EquipmentModel } from "./domain";
 import { assemblyPriceCents, proposalIssuers } from "./assemblyImport";
 import { catalogRows, issuerNames, saveCatalogEquipment, saveEquipmentBrand, saveEquipmentModel } from "./equipmentCatalogData";
+import { detectEquipmentCategory, equipmentCategories } from "./equipmentCategories";
 import { errorMessage } from "./useDatabase";
 
 type Commit = (update: (data: Database) => Database) => void | Promise<void>;
 type Draft = EquipmentModel & { brandName: string; price: string };
 
-const equipmentCategories = [
-  { value: "Cardio", label: "Cardio" },
-  { value: "Musculacao", label: "Musculação" },
-  { value: "Acessorios", label: "Acessórios" },
-  { value: "Outros", label: "Outros" },
-];
+const categoryLabels = new Map(equipmentCategories.map((item) => [item.value, item.label]));
 
 export function EquipmentBrandCatalog({ data, commit, query = "" }: { data: Database; commit: Commit; query?: string }) {
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -55,7 +51,7 @@ export function EquipmentBrandCatalog({ data, commit, query = "" }: { data: Data
         <td className="equipment-code">{model.code || "—"}</td>
         <td><button className="record-link" onClick={() => edit(model)}><strong>{model.name}</strong></button></td>
         <td>{brand}{brandArchived ? " (marca arquivada)" : ""}{model.line ? ` · ${model.line}` : ""}</td>
-        <td>{model.category || "—"}</td>
+        <td>{categoryLabels.get(model.category) ?? (model.category || "—")}</td>
         <td>{supplier || "—"}</td>
         <td>{model.assemblyPrice ? currency(model.assemblyPrice) : "—"}</td>
         <td><div className="row-actions">
@@ -76,7 +72,11 @@ export function EquipmentBrandCatalog({ data, commit, query = "" }: { data: Data
       }}>
         <div className="modal-body form-grid">
           {error && <p className="error-message full" role="alert">{error}</p>}
-          <label className="field full">Nome / descrição *<input autoFocus required maxLength={800} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
+          <label className="field full">Nome / descrição *<input autoFocus required maxLength={800} value={draft.name} onChange={(event) => {
+            const name = event.target.value;
+            const automatic = !draft.category || draft.category === detectEquipmentCategory(draft.name);
+            setDraft({ ...draft, name, category: automatic ? detectEquipmentCategory(name) : draft.category });
+          }} /></label>
           <label className="field">Marca *
             <input required maxLength={160} list="equipment-catalog-brands" value={draft.brandName} onChange={(event) => setDraft({ ...draft, brandName: event.target.value })} />
             <datalist id="equipment-catalog-brands">{data.equipmentBrands.filter((item) => !item.archived).map((item) => <option key={item.id} value={item.name} />)}</datalist>
@@ -103,6 +103,8 @@ export function EquipmentBrandCatalog({ data, commit, query = "" }: { data: Data
                 <option value={draft.category}>{draft.category} (categoria atual)</option>}
               {equipmentCategories.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
             </select>
+            <small>{draft.category && draft.category === detectEquipmentCategory(draft.name)
+              ? "Identificada pelo nome. Altere se necessário." : "Escolhida automaticamente pelo nome quando reconhecida."}</small>
           </label>
           <label className="field full">Questionário padrão do equipamento
             <select aria-label="Questionário padrão do equipamento" value={draft.questionnaireId ?? ""} onChange={(event) => setDraft({ ...draft, questionnaireId: event.target.value })}>

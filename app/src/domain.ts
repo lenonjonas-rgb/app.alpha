@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { CompanyRegistration } from "./cnpj";
 import { isValidCnpj, normalizeCnpj } from "./cnpj";
 import { isValidCpf } from "./cpf";
+import { detectEquipmentCategory } from "./equipmentCategories";
 import { orderTypeQuestionnaireSchema, questionnaireDisplaySchema, questionnaireTemplateSchema, questionDefinitionSchema, requiresJustification, signatureSchema } from "./questionnaireSchema";
 import type { QuestionnaireTemplate } from "./questionnaireSchema";
 import { reportSettingsSchema } from "./reportSettings";
@@ -1400,7 +1401,7 @@ function migrateSupplierEquipment(data: Database): Database {
     }
     models.push({
       id: models.some((model) => model.id === item.id) ? `model-${item.id}` : item.id,
-      brandId: brand.id, name: item.description, category: "", line: "", notes: "", archived: false,
+      brandId: brand.id, name: item.description, category: detectEquipmentCategory(item.description), line: "", notes: "", archived: false,
       code: item.code, supplier: item.company, assemblyPrice: item.assemblyPrice,
     });
   }
@@ -1416,6 +1417,8 @@ export function equipmentModelKey(model: Pick<EquipmentModel, "brandId" | "line"
 
 function validateDatabaseDocument(input: unknown, scope: "company" | "mobile"): Database {
   let data = migrateSupplierEquipment(databaseSchema.parse(input));
+  if (scope === "company" && data.equipmentModels.some((model) => !model.category))
+    data = { ...data, equipmentModels: data.equipmentModels.map((model) => model.category ? model : { ...model, category: detectEquipmentCategory(model.name) }) };
   if (!data.inventory) data = migrateInventory(data);
   validateFinance(data.finance, new Set(data.clients.map((item) => item.id)), new Map([
     ...data.orders.map((item) => [item.id, item.clientId] as const),

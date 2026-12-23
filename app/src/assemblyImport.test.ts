@@ -78,7 +78,7 @@ describe("importação de propostas de montagem", () => {
     expect(newCatalogRows(data, company, newRows)).toEqual([newRows[0]]);
     const added = saveAssemblyImport(data, { ...input, rows: newRows });
     expect(added.equipmentModels).toHaveLength(1);
-    expect(added.equipmentModels[0]).toMatchObject({ code: "NEW-2", name: "Esteira", supplier: company, assemblyPrice: 12550 });
+    expect(added.equipmentModels[0]).toMatchObject({ code: "NEW-2", name: "Esteira", supplier: company, assemblyPrice: 12550, category: "Cardio" });
     expect(added.equipmentBrands.map((item) => item.name)).toEqual(["Fábrica Padrão"]);
 
     const other = saveAssemblyImport(unchanged, { ...input, company: `client:${data.clients[0].id}` });
