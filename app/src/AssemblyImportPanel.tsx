@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Modal } from "./components";
 import { currency, makeId, supplierEquipmentKey } from "./domain";
 import type { Database } from "./domain";
-import { catalogByCode, detectProposalIssuer, detectProposalRecipient, emptyProposalClient, extractProposalParty, issuerClientDraft, mergeProposalClient, newCatalogRows, newProposalClient, proposalIssuers, proposalSearchKey, saveAssemblyImport, serviceClientForIssuer } from "./assemblyImport";
+import { applyCnpjRegistration, catalogByCode, detectProposalIssuer, detectProposalRecipient, emptyProposalClient, extractProposalParty, issuerClientDraft, newCatalogRows, newProposalClient, proposalIssuers, proposalSearchKey, saveAssemblyImport, serviceClientForIssuer } from "./assemblyImport";
 import type { AssemblyRow, ImportMode, ProposalClientDraft, ProposalRow } from "./assemblyImport";
 import { isValidCnpj, lookupCompanyByCnpj, normalizeCnpj } from "./cnpj";
 import { mappedRows, tableDefaults } from "./proposalTables";
@@ -84,14 +84,19 @@ function ClientSelect({ data, label, search, placeholder, value, query, hint, on
     </select><small>{creating ? "O cadastro será criado em Clientes ao salvar o orçamento. Confira e complete os dados abaixo." : hint}</small></label>
     {creating && <fieldset className="full form-grid assembly-new-client">
       <legend>Novo cliente — {label.replace(/\s*\*$/, "")}</legend>
-      {field("name", "Nome *", { required: true, maxLength: 160 })}
       <label className="field">CPF/CNPJ
-        <input value={draft.document} maxLength={20} onChange={(event) => onDraft({ document: event.target.value })} />
-        <small>{lookup || <button type="button" className="text-button" onClick={onLookup}>Consultar CNPJ e completar dados</button>}</small>
+        <input value={draft.document} maxLength={20} inputMode="text" placeholder="Digite o CNPJ para buscar os dados"
+          onChange={(event) => onDraft({ document: event.target.value })} />
+        <small>{lookup || "Com CNPJ válido, os dados são buscados automaticamente. Para CPF, sem documento ou se a busca falhar, preencha os campos manualmente."} <button type="button" className="text-button" onClick={onLookup}>Consultar novamente</button></small>
       </label>
+      {field("name", "Nome *", { required: true, maxLength: 160 })}
       {field("phone", "Telefone", { type: "tel", maxLength: 100 })}
       {field("email", "E-mail", { type: "email", maxLength: 254 })}
-      <label className="field full">Endereço<input value={draft.address} maxLength={1000} onChange={(event) => onDraft({ address: event.target.value })} /></label>
+      <label className="field full">Logradouro<input value={draft.address} maxLength={600} placeholder="Rua, avenida…" onChange={(event) => onDraft({ address: event.target.value })} /></label>
+      {field("number", "Número", { maxLength: 20 })}
+      {field("complement", "Complemento", { maxLength: 120, placeholder: "Sala, bloco, loja…" })}
+      {field("district", "Bairro", { maxLength: 120 })}
+      {field("postalCode", "CEP", { maxLength: 9, inputMode: "numeric" })}
       {field("city", "Cidade", { maxLength: 120 })}
       {field("state", "UF", { maxLength: 2, pattern: "[A-Za-z]{2}" })}
       <label className="field">Grupo
@@ -124,28 +129,39 @@ function ImportDialog({ data, commit, mode, onClose, onSaved }: Props & { onClos
   async function completeFromCnpj(role: Role, document: string, manual: boolean) {
     const cnpj = normalizeCnpj(document);
     if (!isValidCnpj(cnpj)) {
-      if (manual) setLookups((current) => ({ ...current, [role]: "Informe um CNPJ válido para consultar." }));
+      if (manual) setLookups((current) => ({ ...current, [role]: "Informe um CNPJ válido para consultar ou preencha os dados manualmente." }));
       return;
     }
+    looked.current[role] = cnpj;
     setLookups((current) => ({ ...current, [role]: "Consultando o cadastro público da empresa…" }));
     try {
       const registration = await lookupCompanyByCnpj(cnpj);
-      setDrafts((current) => ({ ...current, [role]: mergeProposalClient(current[role], {
-        name: registration.tradeName || registration.legalName, phone: registration.phone, email: registration.email,
-        address: registration.address, city: registration.addressDetails?.city, state: registration.addressDetails?.state,
-      }) }));
-      setLookups((current) => ({ ...current, [role]: "CNPJ consultado. Campos vazios foram completados." }));
+      setDrafts((current) => normalizeCnpj(current[role].document) !== cnpj ? current
+        : { ...current, [role]: applyCnpjRegistration(current[role], registration) });
+      setLookups((current) => ({ ...current, [role]: "Dados do CNPJ preenchidos. Confira e informe o número e o complemento do endereço." }));
     } catch (cause) {
-      setLookups((current) => ({ ...current, [role]: `Não foi possível consultar o CNPJ: ${errorMessage(cause)}` }));
+      looked.current[role] = "";
+      setLookups((current) => ({ ...current, [role]: `Não foi possível consultar o CNPJ (${errorMessage(cause)}). Preencha os dados manualmente.` }));
     }
   }
   function prepareNewClient(role: Role, draft: ProposalClientDraft) {
     setDrafts((current) => ({ ...current, [role]: draft }));
     setLookups((current) => ({ ...current, [role]: "" }));
-    if (!draft.name) return false;
-    if (!draft.address || !draft.city) void completeFromCnpj(role, draft.document, false);
-    return true;
+    looked.current[role] = "";
+    return Boolean(draft.name || draft.document);
   }
+  const looked = useRef<Record<Role, string>>({ service: "", assembly: "" });
+  const serviceCnpj = mode === "quote" && clientId === newProposalClient ? normalizeCnpj(drafts.service.document) : "";
+  const assemblyCnpj = mode === "quote" && assemblyClientId === newProposalClient ? normalizeCnpj(drafts.assembly.document) : "";
+  const autoLookup = useRef(completeFromCnpj);
+  useEffect(() => { autoLookup.current = completeFromCnpj; });
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      for (const [role, cnpj] of [["service", serviceCnpj], ["assembly", assemblyCnpj]] as const)
+        if (isValidCnpj(cnpj) && looked.current[role] !== cnpj) void autoLookup.current(role, cnpj, false);
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [serviceCnpj, assemblyCnpj]);
   const [rows, setRows] = useState<DraftRow[]>([]);
   const [sources, setSources] = useState<Source[]>([]);
   const [readText, setReadText] = useState<{ label: string; text: string; recognized: boolean }[]>([]);

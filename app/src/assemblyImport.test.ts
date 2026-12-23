@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { convertQuote, changeQuoteStatus, demoDatabase, getOrderDetails, mergeAssemblySelections, orderServiceAddress, splitAssemblySelections, total, validateDatabase } from "./domain";
 import { EquipmentBrandCatalog } from "./EquipmentBrandCatalog";
 import { saveCatalogEquipment } from "./equipmentCatalogData";
-import { detectProposalIssuer, detectProposalRecipient, extractProposalParty, issuerClientDraft, newCatalogRows, newProposalClient, proposalIssuers, saveAssemblyImport, serviceClientForIssuer } from "./assemblyImport";
+import { applyCnpjRegistration, detectProposalIssuer, detectProposalRecipient, emptyProposalClient, extractProposalParty, issuerClientDraft, newCatalogRows, newProposalClient, proposalClientAddress, proposalIssuers, saveAssemblyImport, serviceClientForIssuer } from "./assemblyImport";
 import { mappedRows, parseProposalCsv, readPositionedProposal, tableDefaults } from "./proposalTables";
 
 const company = "supplier:factory";
@@ -169,8 +169,17 @@ describe("importação de propostas de montagem", () => {
     ].join("\n");
     expect(extractProposalParty(text, "recipient")).toMatchObject({
       name: "Academia Nova Forma", document: "11.444.777/0001-61", email: "contato@novaforma.com.br",
-      address: "Rua das Flores, 100 - Centro · CEP 88010-000", city: "Florianópolis", state: "SC",
+      address: "Rua das Flores, 100 - Centro", postalCode: "88010-000", city: "Florianópolis", state: "SC",
     });
+    const registration = {
+      cnpj: "11444777000161", legalName: "Nova Forma Academia LTDA", tradeName: "Nova Forma", registrationStatus: "Ativa", openingDate: "",
+      address: "", phone: "(48) 3222-1111", email: "", raw: {},
+      addressDetails: { street: "Avenida Beira-Mar", number: "500", complement: "", district: "Centro", postalCode: "88015-700", municipality: "", city: "Florianópolis", state: "SC" },
+    };
+    const typed = { ...emptyProposalClient(), document: "11.444.777/0001-61", number: "1200", complement: "Loja 2" };
+    const filled = applyCnpjRegistration(typed, registration);
+    expect(filled).toMatchObject({ name: "Nova Forma", phone: "(48) 3222-1111", address: "Avenida Beira-Mar", number: "1200", complement: "Loja 2", district: "Centro" });
+    expect(proposalClientAddress(filled)).toBe("Avenida Beira-Mar, 1200 · Loja 2 · Centro · Florianópolis - SC · CEP 88015-700");
     const data = base();
     const service = issuerClientDraft(data, company, text);
     expect(service).toMatchObject({ name: "Fábrica Padrão", document: "11.222.333/0001-81", phone: "(48) 3333-4444", group: "Revendedor" });

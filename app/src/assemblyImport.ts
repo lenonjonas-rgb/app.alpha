@@ -4,6 +4,7 @@ import type { Database, EquipmentModel, EquipmentSelection, Line, Quote } from "
 import { findOrCreateBrand, proposalSearchKey, selectEquipmentModel } from "./equipmentCatalogData";
 import { detectEquipmentCategory } from "./equipmentCategories";
 import { formatCnpj, isValidCnpj } from "./cnpj";
+import type { CompanyRegistration } from "./cnpj";
 import { formatCpf, isValidCpf } from "./cpf";
 
 export type ProposalRow = { code: string; description: string; quantity: string };
@@ -62,10 +63,23 @@ export function detectProposalRecipient(data: Database, text: string, excludeCli
 
 export type ProposalClientDraft = {
   name: string; document: string; phone: string; email: string; address: string; city: string; state: string; group: string;
+  number: string; complement: string; district: string; postalCode: string;
 };
 export const newProposalClient = "__new__";
 export const emptyProposalClient = (group = ""): ProposalClientDraft =>
-  ({ name: "", document: "", phone: "", email: "", address: "", city: "", state: "", group });
+  ({ name: "", document: "", phone: "", email: "", address: "", city: "", state: "", group, number: "", complement: "", district: "", postalCode: "" });
+
+/** Same layout used by the CNPJ lookup: "street, number · complement · district · city - UF · CEP". */
+export function proposalClientAddress(draft: ProposalClientDraft) {
+  const street = draft.address.trim(), number = draft.number.trim();
+  const city = [draft.city.trim(), draft.state.trim().toUpperCase()].filter(Boolean).join(" - ");
+  const cep = draft.postalCode.replace(/\D/g, "");
+  const structured = number || draft.complement.trim() || draft.district.trim() || cep;
+  return [
+    [street, number].filter(Boolean).join(", "), draft.complement.trim(), draft.district.trim(),
+    structured ? city : "", cep && !street.includes(cep.slice(0, 5)) ? `CEP ${cep.length === 8 ? `${cep.slice(0, 5)}-${cep.slice(5)}` : cep}` : "",
+  ].filter(Boolean).join(" · ");
+}
 
 const states = new Set("AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO".split(" "));
 const fieldLabel = /\b(?:cnpj|cpf|i\.?\s?e\.?|inscri[cç][aã]o|tel(?:efone)?|fone|celular|whats\s?app|e-?mail|endere[cç]o|cep|cidade|bairro|contato|site)\b/i;
@@ -104,7 +118,7 @@ export function extractProposalParty(text: string, role: "issuer" | "recipient")
   draft.address = labeledLine(/\bendere[cç]o\s*[:-]?/i) ||
     cleanValue(lines.find((line) => /\b(?:rua|r\.|av\.?|avenida|rodovia|rod\.|estrada|alameda|travessa|pra[cç]a|servid[aã]o)\s/i.test(line))?.split(fieldLabel)[0] ?? "");
   const cep = section.match(/\b\d{5}-?\d{3}\b/)?.[0];
-  if (cep && draft.address && !draft.address.includes(cep)) draft.address = `${draft.address} · CEP ${cep}`;
+  if (cep) draft.postalCode = cep;
   for (const match of section.matchAll(/([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'-]{1,40}?)\s*[-/]\s*([A-Z]{2})\b/g)) {
     if (!states.has(match[2])) continue;
     draft.city = cleanValue(match[1].split(/[,·]/).at(-1) ?? "").replace(/^(?:cidade|munic[ií]pio)\s*[:-]?\s*/i, "");
@@ -117,6 +131,20 @@ export function extractProposalParty(text: string, role: "issuer" | "recipient")
     .find((line) => line.length >= 3 && /[A-Za-zÀ-ÿ]{3}/.test(line) && !/^(?:proposta|or[cç]amento|pedido|data|p[aá]gina|validade)\b/i.test(line));
   draft.name = (labeledName || firstLine || fallback || "").slice(0, 160);
   return draft;
+}
+
+/** Fills the draft with the public CNPJ registration; the address number and complement typed by the user are kept. */
+export function applyCnpjRegistration(draft: ProposalClientDraft, registration: CompanyRegistration): ProposalClientDraft {
+  const place = registration.addressDetails;
+  const next = mergeProposalClient(draft, {
+    name: registration.tradeName || registration.legalName, phone: registration.phone, email: registration.email,
+  });
+  if (!place?.street) return mergeProposalClient(next, { address: registration.address });
+  return {
+    ...next, address: place.street, district: place.district || next.district, postalCode: place.postalCode || next.postalCode,
+    city: place.city || next.city, state: place.state || next.state,
+    number: next.number.trim() || place.number, complement: next.complement.trim() || place.complement,
+  };
 }
 
 /** Fills only blank fields of the draft. */
@@ -157,7 +185,7 @@ function resolveProposalClient(data: Database, selected: string, draft: Proposal
   const state = draft.state.trim().toUpperCase();
   const client = {
     id: makeId(), name, document: document.length === 14 ? formatCnpj(document) : document.length === 11 ? formatCpf(document) : "",
-    phone: draft.phone.trim().slice(0, 100), email: draft.email.trim().toLowerCase(), address: draft.address.trim().slice(0, 1000),
+    phone: draft.phone.trim().slice(0, 100), email: draft.email.trim().toLowerCase(), address: proposalClientAddress(draft).slice(0, 1000),
     city: draft.city.trim().slice(0, 120), state: states.has(state) ? state : "", group: draft.group.trim(), active: true,
   };
   if (client.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(client.email)) throw new Error(`Confira o e-mail do ${label}.`);

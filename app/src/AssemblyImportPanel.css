@@ -32,5 +32,6 @@
   white-space: pre-wrap;
 }
 
-.assembly-new-client { border: 1px solid var(--border, #d0d7de); border-radius: 8px; padding: 12px; margin: 0; }
+.assembly-new-client { border: 1px solid var(--border, #d0d7de); border-radius: 8px; padding: 12px; margin: 0; min-width: 0; max-width: 100%; box-sizing: border-box; }
+.assembly-new-client .field, .assembly-new-client input, .assembly-new-client select { min-width: 0; max-width: 100%; box-sizing: border-box; }
 .assembly-new-client legend { font-weight: 600; padding: 0 4px; }
