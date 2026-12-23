@@ -4,7 +4,7 @@ import SignaturePad from "signature_pad";
 import { Capacitor } from "@capacitor/core";
 import { serviceDistanceText } from "./serviceDistance";
 import { App as NativeApp } from "@capacitor/app";
-import { ArrowLeft, CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, FileText, Home, MapPin, Navigation, RefreshCw, LogOut, Camera, Pause, Play, X } from "lucide-react";
+import { ArrowLeft, CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, FileText, Home, LayoutDashboard, MapPin, Navigation, RefreshCw, LogOut, Camera, Pause, Play, X } from "lucide-react";
 import { supabase } from "./supabase";
 import { activityTotals, allowedActivities, currency, displayDate, getOrderDetails, localDay, orderDetailsSchema, orderPending, orderServiceAddress, orderValues, shiftDay, validateOrderDetails } from "./domain";
 import type { Activity, Order, OrderDetails } from "./domain";
@@ -12,7 +12,7 @@ import { errorMessage } from "./useDatabase";
 import { captureLocation, durationText, mobileSnapshotSchema, openRoute, prepareAttachment, shareAttachment, technicianAgendaOrders } from "./mobile";
 import type { MobileSnapshot, TechnicianAgendaFilter } from "./mobile";
 import "./TechnicianApp.css";
-import { loginEmail } from "./userAccess";
+import { apkViewKey, loginEmail, masterOpensPanel, switchPortalUrl } from "./userAccess";
 import { PasswordSettings } from "./PasswordSettings";
 import { prepareQuestionnairePhoto } from "./questionnairePhoto";
 import { requiresJustification } from "./questionnaireSchema";
@@ -75,6 +75,22 @@ export default function TechnicianApp() {
     return () => { alive = false; data.subscription.unsubscribe(); };
   }, []);
   const userId = session?.user.id;
+  const [isMaster, setIsMaster] = useState(false);
+  useEffect(() => {
+    const client = supabase;
+    if (!client || !userId) return;
+    let alive = true;
+    void client.from("company_memberships").select("role").eq("user_id", userId)
+      .order("created_at", { ascending: true }).limit(1).maybeSingle()
+      .then(({ data }) => {
+        if (!alive) return;
+        const master = data?.role === "owner";
+        setIsMaster(master);
+        if (master && Capacitor.isNativePlatform() && masterOpensPanel("owner", localStorage.getItem(apkViewKey)))
+          location.replace(switchPortalUrl(location.href, false));
+      });
+    return () => { alive = false; };
+  }, [userId]);
   useEffect(() => {
     const timer = setInterval(() => setToday(localDay()), 60000);
     return () => clearInterval(timer);
@@ -169,6 +185,12 @@ export default function TechnicianApp() {
           if (hasDraft.current) { setError("Salve as alterações antes de sincronizar."); return; }
           void sync();
         }}><RefreshCw className={busy ? "tech-spin" : ""} /></button>
+        {isMaster && <button className="tech-icon" aria-label="Abrir painel completo" title="Painel completo" disabled={busy} onClick={() => {
+          if (taskWorking.current) { setError("Aguarde o registro ou a preparação do arquivo."); return; }
+          if (hasDraft.current && !window.confirm("Descartar as alterações e abrir o painel completo?")) return;
+          localStorage.setItem(apkViewKey, "painel");
+          location.assign(switchPortalUrl(location.href, false));
+        }}><LayoutDashboard /></button>}
         <button className="tech-icon" aria-label="Sair" disabled={busy} onClick={async () => {
           if (taskWorking.current) { setError("Aguarde o registro ou a preparação do arquivo."); return; }
           if (hasDraft.current && !window.confirm("Descartar as alterações e sair?")) return;

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { administratorPortalUrl, displayLogin, loginEmail } from "./userAccess";
+import { administratorPortalUrl, displayLogin, loginEmail, masterOpensPanel, switchPortalUrl } from "./userAccess";
 import { firstNameBase, manageUsersHandler } from "../../supabase/functions/manage-users/handler";
 
 const master = "00000000-0000-4000-8000-000000000001";
@@ -25,6 +25,15 @@ describe("Seleção do portal pelo perfil", () => {
   });
   it("não redireciona quando o painel já está aberto", () => {
     expect(administratorPortalUrl("owner", false, "https://example.test/#orders")).toBeNull();
+  });
+  it("no APK, abre o painel completo apenas para o Master e respeita a escolha do modo técnico", () => {
+    expect(masterOpensPanel("owner", null)).toBe(true);
+    expect(masterOpensPanel("owner", "painel")).toBe(true);
+    expect(masterOpensPanel("owner", "tecnico")).toBe(false);
+    expect(masterOpensPanel("admin", null)).toBe(false);
+    expect(masterOpensPanel("technician", null)).toBe(false);
+    expect(switchPortalUrl(href, false)).toBe("https://example.test/?origem=atalho");
+    expect(switchPortalUrl("https://example.test/#orders", true)).toBe("https://example.test/?tecnico=1");
   });
 });
 

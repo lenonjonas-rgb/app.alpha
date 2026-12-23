@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { convertQuote, changeQuoteStatus, demoDatabase, getOrderDetails, mergeAssemblySelections, orderServiceAddress, splitAssemblySelections, total, validateDatabase } from "./domain";
 import { EquipmentBrandCatalog } from "./EquipmentBrandCatalog";
 import { saveCatalogEquipment } from "./equipmentCatalogData";
-import { detectProposalIssuer, detectProposalRecipient, newCatalogRows, proposalIssuers, saveAssemblyImport, serviceClientForIssuer } from "./assemblyImport";
+import { detectProposalIssuer, detectProposalRecipient, extractProposalParty, issuerClientDraft, newCatalogRows, newProposalClient, proposalIssuers, saveAssemblyImport, serviceClientForIssuer } from "./assemblyImport";
 import { mappedRows, parseProposalCsv, readPositionedProposal, tableDefaults } from "./proposalTables";
 
 const company = "supplier:factory";
@@ -159,6 +159,32 @@ describe("importação de propostas de montagem", () => {
     expect(order.clientId).toBe(issuer.id);
     expect(order.details?.assemblySite).toEqual({ clientId: site.id, name: "Academia Dallas", address: "Rua Dallas, 10 - Campinas" });
     expect(orderServiceAddress(order, issuer)).toBe("Rua Dallas, 10 - Campinas");
+  });
+
+  it("cria os clientes que faltam com os dados lidos da proposta, sem duplicar cadastros", () => {
+    const text = [
+      "Fábrica Padrão LTDA - CNPJ 11.222.333/0001-81", "Fone (48) 3333-4444",
+      "Cliente: Academia Nova Forma", "CNPJ: 11.444.777/0001-61", "Endereço: Rua das Flores, 100 - Centro",
+      "Florianópolis - SC CEP 88010-000", "E-mail: contato@novaforma.com.br", "Código Descrição Qtd.",
+    ].join("\n");
+    expect(extractProposalParty(text, "recipient")).toMatchObject({
+      name: "Academia Nova Forma", document: "11.444.777/0001-61", email: "contato@novaforma.com.br",
+      address: "Rua das Flores, 100 - Centro · CEP 88010-000", city: "Florianópolis", state: "SC",
+    });
+    const data = base();
+    const service = issuerClientDraft(data, company, text);
+    expect(service).toMatchObject({ name: "Fábrica Padrão", document: "11.222.333/0001-81", phone: "(48) 3333-4444", group: "Revendedor" });
+    const catalog = saveAssemblyImport(data, { mode: "catalog", company, rows: [row], clientId: "", quoteId: "", brand: "Fábrica Padrão" });
+    const input = { mode: "quote" as const, company, rows: [row], quoteId: "q", clientId: newProposalClient, assemblyClientId: newProposalClient,
+      newClients: { service, assembly: extractProposalParty(text, "recipient") } };
+    const saved = saveAssemblyImport(catalog, input);
+    const created = saved.clients.slice(catalog.clients.length);
+    expect(created.map((client) => client.name)).toEqual(["Fábrica Padrão", "Academia Nova Forma"]);
+    expect(saved.quotes.at(-1)).toMatchObject({ clientId: created[0].id, assemblyClientId: created[1].id });
+    const again = saveAssemblyImport(saved, { ...input, quoteId: "q2" });
+    expect(again.clients).toHaveLength(saved.clients.length);
+    expect(() => saveAssemblyImport(catalog, { ...input, newClients: { ...input.newClients, assembly: { ...input.newClients.assembly, document: "11.444.777/0001-00" } } }))
+      .toThrow("CPF/CNPJ");
   });
 
   it("oculta no editor os modelos já lançados como montagem e acompanha a quantidade do item", () => {

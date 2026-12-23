@@ -3,6 +3,8 @@ import { assemblyServiceId, localDay, makeId, nextCode, shiftDay, supplierEquipm
 import type { Database, EquipmentModel, EquipmentSelection, Line, Quote } from "./domain";
 import { findOrCreateBrand, proposalSearchKey, selectEquipmentModel } from "./equipmentCatalogData";
 import { detectEquipmentCategory } from "./equipmentCategories";
+import { formatCnpj, isValidCnpj } from "./cnpj";
+import { formatCpf, isValidCpf } from "./cpf";
 
 export type ProposalRow = { code: string; description: string; quantity: string };
 export type AssemblyRow = ProposalRow & { price?: string };
@@ -58,6 +60,110 @@ export function detectProposalRecipient(data: Database, text: string, excludeCli
   return matches.length === 1 ? matches[0].id : "";
 }
 
+export type ProposalClientDraft = {
+  name: string; document: string; phone: string; email: string; address: string; city: string; state: string; group: string;
+};
+export const newProposalClient = "__new__";
+export const emptyProposalClient = (group = ""): ProposalClientDraft =>
+  ({ name: "", document: "", phone: "", email: "", address: "", city: "", state: "", group });
+
+const states = new Set("AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO".split(" "));
+const fieldLabel = /\b(?:cnpj|cpf|i\.?\s?e\.?|inscri[cç][aã]o|tel(?:efone)?|fone|celular|whats\s?app|e-?mail|endere[cç]o|cep|cidade|bairro|contato|site)\b/i;
+const cleanValue = (value: string) => value.replace(/\s+/g, " ").replace(/^[\s:;,.–—-]+|[\s:;,–—-]+$/g, "").trim();
+
+function proposalSection(text: string, role: "issuer" | "recipient") {
+  if (role === "issuer") {
+    const labeled = text.split("\n").filter((line) => /^(?:emitente|fornecedor|fabricante|vendedor)\s*[:-]/i.test(line.trim())).join("\n");
+    return (labeled || text.slice(0, 2500)).split(/\n\s*(?:cliente|destinat[aá]rio|comprador)\b/i)[0].slice(0, 1200);
+  }
+  const match = /(?:^|\n)[^\S\n]*(?:cliente|destinat[aá]rio|comprador|local\s+d[aeo]\s+(?:montagem|entrega|instala[cç][aã]o)|entregar\s+em)\b/i.exec(text);
+  if (!match) return "";
+  return text.slice(match.index + match[0].length, match.index + match[0].length + 800)
+    .split(/\n\s*(?:item|itens|c[oó]digo|descri[cç][aã]o|produtos?|equipamentos?|qtd\.?|quantidade)\b/i)[0];
+}
+
+/** Reads name, document and contact data of the issuer or of the client receiving the assembly from the proposal text. */
+export function extractProposalParty(text: string, role: "issuer" | "recipient"): ProposalClientDraft {
+  const section = proposalSection(text, role);
+  const draft = emptyProposalClient(role === "issuer" ? "Revendedor" : "");
+  if (!section.trim()) return draft;
+  const lines = section.split("\n").map((line) => line.trim()).filter(Boolean);
+  const documents = (section.match(documentPattern) ?? []).map(normalizedDocument)
+    .filter((value) => (value.length === 14 && isValidCnpj(value)) || (value.length === 11 && isValidCpf(value)));
+  const document = documents.find((value) => value.length === 14) ?? documents[0] ?? "";
+  draft.document = document.length === 14 ? formatCnpj(document) : document.length === 11 ? formatCpf(document) : "";
+  draft.email = section.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/)?.[0].toLowerCase() ?? "";
+  draft.phone = cleanValue(section.match(/(?:\+?55\s*)?\(?\b\d{2}\)?\s*9?\s?\d{4}[-\s]\d{4}\b/)?.[0] ?? "");
+  const labeledLine = (pattern: RegExp) => {
+    for (const line of lines) {
+      const match = pattern.exec(line);
+      if (match) return cleanValue(line.slice(match.index + match[0].length).split(fieldLabel)[0]);
+    }
+    return "";
+  };
+  draft.address = labeledLine(/\bendere[cç]o\s*[:-]?/i) ||
+    cleanValue(lines.find((line) => /\b(?:rua|r\.|av\.?|avenida|rodovia|rod\.|estrada|alameda|travessa|pra[cç]a|servid[aã]o)\s/i.test(line))?.split(fieldLabel)[0] ?? "");
+  const cep = section.match(/\b\d{5}-?\d{3}\b/)?.[0];
+  if (cep && draft.address && !draft.address.includes(cep)) draft.address = `${draft.address} · CEP ${cep}`;
+  for (const match of section.matchAll(/([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'-]{1,40}?)\s*[-/]\s*([A-Z]{2})\b/g)) {
+    if (!states.has(match[2])) continue;
+    draft.city = cleanValue(match[1].split(/[,·]/).at(-1) ?? "").replace(/^(?:cidade|munic[ií]pio)\s*[:-]?\s*/i, "");
+    draft.state = match[2];
+    break;
+  }
+  const labeledName = labeledLine(/\b(?:raz[aã]o\s+social|nome(?:\s+fantasia)?|empresa|emitente|fornecedor|fabricante|vendedor)\s*[:-]/i);
+  const firstLine = role === "recipient" ? cleanValue(section.split("\n")[0].split(fieldLabel)[0]) : "";
+  const fallback = lines.map((line) => cleanValue(line.split(fieldLabel)[0]))
+    .find((line) => line.length >= 3 && /[A-Za-zÀ-ÿ]{3}/.test(line) && !/^(?:proposta|or[cç]amento|pedido|data|p[aá]gina|validade)\b/i.test(line));
+  draft.name = (labeledName || firstLine || fallback || "").slice(0, 160);
+  return draft;
+}
+
+/** Fills only blank fields of the draft. */
+export function mergeProposalClient(draft: ProposalClientDraft, extra: Partial<ProposalClientDraft>): ProposalClientDraft {
+  const next = { ...draft };
+  for (const key of Object.keys(next) as (keyof ProposalClientDraft)[])
+    if (!next[key].trim() && extra[key]?.trim()) next[key] = extra[key]!.trim();
+  return next;
+}
+
+/** Draft for the client billed for the service, based on the registered issuer and on the proposal header. */
+export function issuerClientDraft(data: Database, issuer: string, text: string): ProposalClientDraft {
+  const company = proposalIssuers(data).find((item) => item.value === issuer);
+  const fromText = extractProposalParty(text, "issuer");
+  if (!company) return fromText;
+  const document = normalizedDocument(company.document);
+  return mergeProposalClient({
+    ...emptyProposalClient("Revendedor"), name: company.name,
+    document: document.length === 14 ? formatCnpj(document) : document.length === 11 ? formatCpf(document) : company.document,
+    phone: company.phone, email: company.email, address: company.address,
+  }, fromText);
+}
+
+/** Returns the client id for the selection, creating the client from the proposal data when requested. */
+function resolveProposalClient(data: Database, selected: string, draft: ProposalClientDraft | undefined, label: string) {
+  if (selected !== newProposalClient) return { data, id: selected };
+  const name = cleanValue(draft?.name ?? "");
+  if (!draft || !name) throw new Error(`Informe o nome do ${label} para criar o cadastro.`);
+  const document = normalizedDocument(draft.document);
+  if (document && !((document.length === 14 && isValidCnpj(document)) || (document.length === 11 && isValidCpf(document))))
+    throw new Error(`Confira o CPF/CNPJ do ${label}.`);
+  const existing = data.clients.find((client) => document ? normalizedDocument(client.document) === document
+    : proposalSearchKey(client.name) === proposalSearchKey(name));
+  if (existing) {
+    if (!existing.active) throw new Error(`${existing.name} já está cadastrado, mas inativo. Reative o cadastro em Clientes.`);
+    return { data, id: existing.id };
+  }
+  const state = draft.state.trim().toUpperCase();
+  const client = {
+    id: makeId(), name, document: document.length === 14 ? formatCnpj(document) : document.length === 11 ? formatCpf(document) : "",
+    phone: draft.phone.trim().slice(0, 100), email: draft.email.trim().toLowerCase(), address: draft.address.trim().slice(0, 1000),
+    city: draft.city.trim().slice(0, 120), state: states.has(state) ? state : "", group: draft.group.trim(), active: true,
+  };
+  if (client.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(client.email)) throw new Error(`Confira o e-mail do ${label}.`);
+  return { data: { ...data, clients: [...data.clients, client] }, id: client.id };
+}
+
 export function catalogByCode(data: Database) {
   return new Map(data.equipmentModels.filter((item) => item.code && item.supplier)
     .map((item) => [supplierEquipmentKey(item.supplier!, item.code!), item]));
@@ -92,6 +198,7 @@ const quoteRowSchema = catalogRowSchema.extend({
 
 export function saveAssemblyImport(data: Database, input: {
   mode: ImportMode; company: string; rows: AssemblyRow[]; clientId: string; assemblyClientId?: string; quoteId: string; brand?: string; line?: string;
+  newClients?: { service?: ProposalClientDraft; assembly?: ProposalClientDraft };
 }): Database {
   if (!proposalIssuers(data).some((item) => item.value === input.company))
     throw new Error("Selecione a empresa emitente da proposta.");
@@ -141,17 +248,22 @@ export function saveAssemblyImport(data: Database, input: {
   }
   if (input.mode === "catalog")
     return models.length ? validateDatabase({ ...current, equipmentModels: [...current.equipmentModels, ...models] }) : data;
-  if (!data.clients.some((client) => client.id === input.clientId && client.active))
+  const service = resolveProposalClient(data, input.clientId, input.newClients?.service, "cliente da prestação do serviço");
+  const assembly = resolveProposalClient(service.data, input.assemblyClientId || service.id,
+    input.newClients?.assembly, "cliente que receberá a montagem");
+  data = assembly.data;
+  const clientId = service.id;
+  if (!data.clients.some((client) => client.id === clientId && client.active))
     throw new Error("Selecione o cliente da prestação do serviço (empresa emitente).");
-  const assemblyClientId = input.assemblyClientId || input.clientId;
+  const assemblyClientId = assembly.id;
   if (!data.clients.some((client) => client.id === assemblyClientId && client.active))
     throw new Error("Selecione o cliente que receberá a montagem.");
   const date = localDay();
   const quote: Quote = {
-    id: input.quoteId, code: nextCode(data.quotes, "ORC"), clientId: input.clientId, date, expires: shiftDay(date, 15),
+    id: input.quoteId, code: nextCode(data.quotes, "ORC"), clientId, date, expires: shiftDay(date, 15),
     status: "Rascunho", items: [...items.values()], discount: 0, notes: "", orderId: "", salesOrderId: "",
     equipmentModels: [...selections.values()],
-    ...(assemblyClientId !== input.clientId ? { assemblyClientId } : {}),
+    ...(assemblyClientId !== clientId ? { assemblyClientId } : {}),
   };
   const services = data.services.some((service) => service.id === assemblyServiceId)
     ? data.services : [...data.services, { id: assemblyServiceId, name: "Montagem de equipamentos", price: 0 }];

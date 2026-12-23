@@ -2,8 +2,9 @@ import { useState } from "react";
 import { Modal } from "./components";
 import { currency, makeId, supplierEquipmentKey } from "./domain";
 import type { Database } from "./domain";
-import { catalogByCode, detectProposalIssuer, detectProposalRecipient, newCatalogRows, proposalIssuers, proposalSearchKey, saveAssemblyImport, serviceClientForIssuer } from "./assemblyImport";
-import type { AssemblyRow, ImportMode, ProposalRow } from "./assemblyImport";
+import { catalogByCode, detectProposalIssuer, detectProposalRecipient, emptyProposalClient, extractProposalParty, issuerClientDraft, mergeProposalClient, newCatalogRows, newProposalClient, proposalIssuers, proposalSearchKey, saveAssemblyImport, serviceClientForIssuer } from "./assemblyImport";
+import type { AssemblyRow, ImportMode, ProposalClientDraft, ProposalRow } from "./assemblyImport";
+import { isValidCnpj, lookupCompanyByCnpj, normalizeCnpj } from "./cnpj";
 import { mappedRows, tableDefaults } from "./proposalTables";
 import type { Mapping, ProposalTable } from "./proposalTables";
 import { errorMessage } from "./useDatabase";
@@ -64,18 +65,42 @@ function TableMapping({ source, onApply, disabled, mode }: { source: Source; onA
   </details>;
 }
 
-function ClientSelect({ data, label, search, placeholder, value, query, hint, onQuery, onChange }: {
+function ClientSelect({ data, label, search, placeholder, value, query, hint, onQuery, onChange, draft, onDraft, lookup, onLookup }: {
   data: Database; label: string; search: string; placeholder: string; value: string; query: string; hint: string;
   onQuery: (value: string) => void; onChange: (value: string) => void;
+  draft: ProposalClientDraft; onDraft: (patch: Partial<ProposalClientDraft>) => void; lookup: string; onLookup: () => void;
 }) {
+  const creating = value === newProposalClient;
+  const field = (key: keyof ProposalClientDraft, title: string, extra: React.InputHTMLAttributes<HTMLInputElement> = {}) =>
+    <label className="field">{title}<input value={draft[key]} onChange={(event) => onDraft({ [key]: event.target.value })} {...extra} /></label>;
   return <>
     <label className="field">{search}<input type="search" value={query} onChange={(event) => onQuery(event.target.value)} placeholder="Nome ou CPF/CNPJ" /></label>
     <label className="field">{label}<select required value={value} onChange={(event) => onChange(event.target.value)}>
       <option value="">{placeholder}</option>
+      <option value={newProposalClient}>+ Cadastrar novo cliente com os dados da proposta</option>
       {data.clients.filter((item) => item.active && (item.id === value ||
         proposalSearchKey(`${item.name} ${item.document}`).includes(proposalSearchKey(query))))
         .map((item) => <option key={item.id} value={item.id}>{item.name}{item.group ? ` (${item.group})` : ""}</option>)}
-    </select><small>{hint}</small></label>
+    </select><small>{creating ? "O cadastro será criado em Clientes ao salvar o orçamento. Confira e complete os dados abaixo." : hint}</small></label>
+    {creating && <fieldset className="full form-grid assembly-new-client">
+      <legend>Novo cliente — {label.replace(/\s*\*$/, "")}</legend>
+      {field("name", "Nome *", { required: true, maxLength: 160 })}
+      <label className="field">CPF/CNPJ
+        <input value={draft.document} maxLength={20} onChange={(event) => onDraft({ document: event.target.value })} />
+        <small>{lookup || <button type="button" className="text-button" onClick={onLookup}>Consultar CNPJ e completar dados</button>}</small>
+      </label>
+      {field("phone", "Telefone", { type: "tel", maxLength: 100 })}
+      {field("email", "E-mail", { type: "email", maxLength: 254 })}
+      <label className="field full">Endereço<input value={draft.address} maxLength={1000} onChange={(event) => onDraft({ address: event.target.value })} /></label>
+      {field("city", "Cidade", { maxLength: 120 })}
+      {field("state", "UF", { maxLength: 2, pattern: "[A-Za-z]{2}" })}
+      <label className="field">Grupo
+        <select value={draft.group} onChange={(event) => onDraft({ group: event.target.value })}>
+          <option value="">Sem grupo</option>
+          {["Academias", "Condominios", "Residencial", "Revendedor", "Outros"].map((item) => <option key={item}>{item}</option>)}
+        </select>
+      </label>
+    </fieldset>}
   </>;
 }
 
@@ -89,6 +114,38 @@ function ImportDialog({ data, commit, mode, onClose, onSaved }: Props & { onClos
   const [assemblyClientId, setAssemblyClientId] = useState("");
   const [assemblyQuery, setAssemblyQuery] = useState("");
   const [detectedClients, setDetectedClients] = useState({ service: "", assembly: "" });
+  type Role = "service" | "assembly";
+  const [drafts, setDrafts] = useState<Record<Role, ProposalClientDraft>>(
+    { service: emptyProposalClient("Revendedor"), assembly: emptyProposalClient() });
+  const [lookups, setLookups] = useState<Record<Role, string>>({ service: "", assembly: "" });
+  const [proposalText, setProposalText] = useState("");
+  const editDraft = (role: Role, patch: Partial<ProposalClientDraft>) =>
+    setDrafts((current) => ({ ...current, [role]: { ...current[role], ...patch } }));
+  async function completeFromCnpj(role: Role, document: string, manual: boolean) {
+    const cnpj = normalizeCnpj(document);
+    if (!isValidCnpj(cnpj)) {
+      if (manual) setLookups((current) => ({ ...current, [role]: "Informe um CNPJ válido para consultar." }));
+      return;
+    }
+    setLookups((current) => ({ ...current, [role]: "Consultando o cadastro público da empresa…" }));
+    try {
+      const registration = await lookupCompanyByCnpj(cnpj);
+      setDrafts((current) => ({ ...current, [role]: mergeProposalClient(current[role], {
+        name: registration.tradeName || registration.legalName, phone: registration.phone, email: registration.email,
+        address: registration.address, city: registration.addressDetails?.city, state: registration.addressDetails?.state,
+      }) }));
+      setLookups((current) => ({ ...current, [role]: "CNPJ consultado. Campos vazios foram completados." }));
+    } catch (cause) {
+      setLookups((current) => ({ ...current, [role]: `Não foi possível consultar o CNPJ: ${errorMessage(cause)}` }));
+    }
+  }
+  function prepareNewClient(role: Role, draft: ProposalClientDraft) {
+    setDrafts((current) => ({ ...current, [role]: draft }));
+    setLookups((current) => ({ ...current, [role]: "" }));
+    if (!draft.name) return false;
+    if (!draft.address || !draft.city) void completeFromCnpj(role, draft.document, false);
+    return true;
+  }
   const [rows, setRows] = useState<DraftRow[]>([]);
   const [sources, setSources] = useState<Source[]>([]);
   const [readText, setReadText] = useState<{ label: string; text: string; recognized: boolean }[]>([]);
@@ -108,11 +165,15 @@ function ImportDialog({ data, commit, mode, onClose, onSaved }: Props & { onClos
         matchingCodes.set(item.supplier, (matchingCodes.get(item.supplier) ?? 0) + 1);
     }
   }
-  const chooseCompany = (value: string) => {
+  const chooseCompany = (value: string, text = proposalText) => {
     setCompany(value);
     if (!brand.trim()) setBrand(companies.find((item) => item.value === value)?.name ?? "");
     const serviceClient = value ? serviceClientForIssuer(data, value) : "";
-    if (mode === "quote" && serviceClient) setClientId(serviceClient);
+    if (mode === "quote") {
+      if (serviceClient) setClientId(serviceClient);
+      else if ((value || text) && prepareNewClient("service", issuerClientDraft(data, value, text)))
+        setClientId((current) => current && current !== newProposalClient ? current : newProposalClient);
+    }
     return serviceClient;
   };
   const visibleCompanies = companies.filter((item) => item.value === company ||
@@ -154,11 +215,17 @@ function ImportDialog({ data, commit, mode, onClose, onSaved }: Props & { onClos
       if (names.size > 1) return;
       const detected = issuers.length && issuers.every((issuer) => issuer && issuer === issuers[0]) ? issuers[0] : "";
       setSuggestion(detected);
-      const serviceClient = chooseCompany(detected);
+      const text = texts.join("\n");
+      setProposalText(text);
+      const serviceClient = chooseCompany(detected, text);
       if (mode === "quote") {
         const recipients = new Set(texts.map((text) => detectProposalRecipient(data, text, serviceClient)).filter(Boolean));
         const recipient = recipients.size === 1 ? [...recipients][0] : "";
         if (recipient) setAssemblyClientId(recipient);
+        else {
+          const draft = texts.map((text) => extractProposalParty(text, "recipient")).find((item) => item.name) ?? emptyProposalClient();
+          if (prepareNewClient("assembly", draft)) setAssemblyClientId(newProposalClient);
+        }
         setDetectedClients({ service: serviceClient, assembly: recipient });
       }
       setRows(drafts);
@@ -180,7 +247,9 @@ function ImportDialog({ data, commit, mode, onClose, onSaved }: Props & { onClos
     event.preventDefault();
     if (progress || saving) return;
     const quoteId = makeId();
-    const input = { mode, company, rows: visibleRows, clientId, assemblyClientId, quoteId, brand, line };
+    const input = { mode, company, rows: visibleRows, clientId, assemblyClientId, quoteId, brand, line,
+      newClients: { service: clientId === newProposalClient ? drafts.service : undefined,
+        assembly: assemblyClientId === newProposalClient ? drafts.assembly : undefined } };
     setError("");
     setPendingRows(visibleRows);
     try {
@@ -239,11 +308,15 @@ function ImportDialog({ data, commit, mode, onClose, onSaved }: Props & { onClos
             <ClientSelect data={data} label="Cliente da prestação do serviço (emitente) *" search="Buscar cliente da prestação"
               placeholder="Selecione o cliente que contratou a montagem" value={clientId} query={clientQuery}
               onQuery={setClientQuery} onChange={setClientId}
+              draft={drafts.service} onDraft={(patch) => editDraft("service", patch)} lookup={lookups.service}
+              onLookup={() => void completeFromCnpj("service", drafts.service.document, true)}
               hint={detectedClients.service && detectedClients.service === clientId ? "Identificado pela empresa emitente. Confira antes de salvar."
-                : "Empresa que emitiu a proposta e contratou o serviço. Se não estiver em Clientes, cadastre-a antes."} />
+                : "Empresa que emitiu a proposta e contratou o serviço. Se não estiver em Clientes, escolha cadastrar novo."} />
             <ClientSelect data={data} label="Cliente que receberá a montagem *" search="Buscar cliente da montagem"
               placeholder="Selecione onde a montagem será feita" value={assemblyClientId} query={assemblyQuery}
               onQuery={setAssemblyQuery} onChange={setAssemblyClientId}
+              draft={drafts.assembly} onDraft={(patch) => editDraft("assembly", patch)} lookup={lookups.assembly}
+              onLookup={() => void completeFromCnpj("assembly", drafts.assembly.document, true)}
               hint={detectedClients.assembly && detectedClients.assembly === assemblyClientId ? "Identificado no arquivo. Confira antes de salvar."
                 : "Academia ou condomínio onde os equipamentos serão montados e vinculados. O endereço da OS será o deste cliente."} />
           </>}

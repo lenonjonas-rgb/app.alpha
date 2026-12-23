@@ -9,6 +9,19 @@ export function administratorPortalUrl(role: CompanyRole, native: boolean, href:
   return url.href;
 }
 
+/** In the Android app the Master chooses between the full panel and the technician view; the last choice is kept. */
+export const apkViewKey = "alpha.apk.view";
+export function switchPortalUrl(href: string, technician: boolean): string {
+  const url = new URL(href);
+  url.hash = "";
+  if (technician) url.searchParams.set("tecnico", "1");
+  else url.searchParams.delete("tecnico");
+  return url.href;
+}
+export function masterOpensPanel(role: CompanyRole | null, storedView: string | null): boolean {
+  return role === "owner" && storedView !== "tecnico";
+}
+
 export function loginEmail(login: string): string {
   const value = login.trim().toLowerCase();
   if (/^[a-z][a-z0-9]{0,59}\.aupha$/.test(value)) return `${value}@users.aupha.invalid`;

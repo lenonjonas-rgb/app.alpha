@@ -557,6 +557,7 @@ export function EditorModal({
     ? splitAssemblySelections(quote.items, quote.equipmentModels).hidden : []);
   const [assemblySiteClientId, setAssemblySiteClientId] = useState(() => editor.kind === "order"
     ? savedFormValue(savedDraft, "assemblySiteClientId", order?.details?.assemblySite?.clientId ?? "") : "");
+  const [assemblySiteQuery, setAssemblySiteQuery] = useState("");
   const assemblySiteClient = assemblySiteClientId && assemblySiteClientId !== clientId
     ? data.clients.find((item) => item.id === assemblySiteClientId) : undefined;
   const titles: Record<FormKind, string> = {
@@ -1197,15 +1198,21 @@ export function EditorModal({
                     setEquipmentOpen(false);
                   }}
                 />
-                {(orderType === "Instalacao" || assemblySiteClientId) && <label className="field full">
+                {(orderType === "Instalacao" || assemblySiteClientId) && <>
+                <label className="field">
+                  Buscar local da montagem
+                  <input type="search" value={assemblySiteQuery} placeholder="Nome ou CPF/CNPJ" onChange={(event) => setAssemblySiteQuery(event.target.value)} />
+                </label>
+                <label className="field full">
                   Local da montagem (cliente que recebe)
                   <select name="assemblySiteClientId" value={assemblySiteClientId} onChange={(event) => setAssemblySiteClientId(event.target.value)}>
                     <option value="">Mesmo cliente da prestação do serviço</option>
-                    {data.clients.filter((item) => item.id !== clientId && (item.active || item.id === assemblySiteClientId))
+                    {data.clients.filter((item) => item.id !== clientId && (item.active || item.id === assemblySiteClientId) &&
+                      (item.id === assemblySiteClientId || `${item.name} ${item.document}`.toLocaleLowerCase("pt-BR").includes(assemblySiteQuery.trim().toLocaleLowerCase("pt-BR"))))
                       .map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
                   </select>
-                  <small>O cliente acima é quem contratou o serviço. Escolha aqui a academia ou condomínio onde a montagem será feita; o endereço da OS passa a ser o deste cliente.</small>
-                </label>}
+                  <small>O cliente acima é quem contratou o serviço. Escolha aqui a academia ou condomínio onde a montagem será feita; o endereço da OS passa a ser o deste cliente. Pode ser alterado a qualquer momento, inclusive após a aprovação do orçamento.</small>
+                </label></>}
                 <ServiceLocationFields
                   key={`${clientId}:${assemblySiteClient?.id ?? ""}`}
                   client={assemblySiteClient ?? data.clients.find((item) => item.id === clientId)}

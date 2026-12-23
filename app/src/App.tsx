@@ -37,6 +37,7 @@ import {
   X,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { Capacitor } from "@capacitor/core";
 import type { Database, Order, OrderSituation, OrderStatus, Quote } from "./domain";
 import {
   changeOrderSituation,
@@ -88,7 +89,7 @@ import { QuoteTable } from "./QuoteTable";
 import { quoteInvoiceActions } from "./quoteInvoiceActions";
 import { ClientEquipment } from "./ClientEquipment";
 import { maintenanceVisitAlerts } from "./maintenanceContracts";
-import { quoteApprovalActor, roleLabels } from "./userAccess";
+import { apkViewKey, quoteApprovalActor, roleLabels, switchPortalUrl } from "./userAccess";
 import type { CompanyRole } from "./userAccess";
 import { formatCnpj, isValidCnpj, lookupCompanyByCnpj, normalizeCnpj } from "./cnpj";
 import type { CompanyRegistration } from "./cnpj";
@@ -812,6 +813,18 @@ export default function App() {
               : "Ambiente local"}{" "}
             <b>{cloud.enabled ? "beta" : "v0.3"}</b>
           </div>
+          {cloud.enabled && cloud.role === "owner" && Capacitor.isNativePlatform() && (
+            <button
+              className="button secondary"
+              type="button"
+              onClick={() => {
+                localStorage.setItem(apkViewKey, "tecnico");
+                location.assign(switchPortalUrl(location.href, true));
+              }}
+            >
+              Abrir modo técnico
+            </button>
+          )}
           <button
             className="user-profile"
             onClick={() =>
