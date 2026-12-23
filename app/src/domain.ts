@@ -253,6 +253,7 @@ export const orderDetailsSchema = z.object({
   equipmentIds: z.array(id).default([]),
   maintenanceContract: z.object({ id, monthlyAmount: money }).optional(),
   equipmentModels: z.array(equipmentSelectionSchema).default([]),
+  assemblySite: z.object({ clientId: id, name: text, address: z.string().max(1000) }).optional(),
   stockLocationId: id.optional(),
   attachments: z.array(attachmentSchema).default([]),
   checklists: z.array(checklistSchema).default([]),
@@ -309,6 +310,7 @@ const quoteSchema = z
     orderId: z.string(),
     salesOrderId: z.string().default(""),
     equipmentModels: z.array(equipmentSelectionSchema).default([]),
+    assemblyClientId: id.optional(),
     approval: z
       .object({
         at: z.iso.datetime(),
@@ -633,7 +635,30 @@ export type Checklist = z.infer<typeof checklistSchema>;
 export type Attachment = z.infer<typeof attachmentSchema>;
 export type ServiceLocation = z.infer<typeof serviceLocationSchema>;
 export function orderServiceAddress(order: Order, client: Pick<Client, "address">): string {
-  return serviceLocationAddress(order.details?.serviceLocation, client.address);
+  return serviceLocationAddress(order.details?.serviceLocation, order.details?.assemblySite?.address ?? client.address);
+}
+export function assemblySiteSnapshot(client: Pick<Client, "id" | "name" | "address">): NonNullable<OrderDetails["assemblySite"]> {
+  return { clientId: client.id, name: client.name, address: client.address };
+}
+/** Assembly-import quotes list each catalog model as a priced "Montagem — code · name" service line. */
+export function isAssemblyItemFor(item: Line, selection: EquipmentSelection) {
+  return item.kind === "servico" && item.referenceId === assemblyServiceId && selection.purpose === "Montagem" &&
+    item.name.startsWith("Montagem — ") && item.name.endsWith(` · ${selection.name}`);
+}
+export function quoteAssemblyClientId(quote: Pick<Quote, "clientId" | "assemblyClientId">) {
+  return quote.assemblyClientId || quote.clientId;
+}
+/** Hides from the editor the catalog selections already shown as assembly service lines. */
+export function splitAssemblySelections(items: Line[], selections: EquipmentSelection[]) {
+  const hidden = selections.filter((selection) => items.some((item) => isAssemblyItemFor(item, selection)));
+  return { visible: selections.filter((selection) => !hidden.includes(selection)), hidden };
+}
+/** Re-attaches hidden selections, following the quantity of their line and dropping those whose line was removed. */
+export function mergeAssemblySelections(items: Line[], visible: EquipmentSelection[], hidden: EquipmentSelection[]) {
+  return [...visible, ...hidden.flatMap((selection) => {
+    const item = items.find((line) => isAssemblyItemFor(line, selection));
+    return item ? [{ ...selection, quantity: Math.min(10000, Math.max(1, Math.round(item.quantity))) }] : [];
+  })];
 }
 export function serviceLocationAddress(location: ServiceLocation | undefined, clientAddress: string): string {
   if (!location || location.useClientAddress) return clientAddress;
@@ -1290,7 +1315,7 @@ export function assemblyUnits(data: Database, quote: Quote): Equipment[] {
       const assetCode = generateEquipmentCode(data.equipment, codes);
       codes.add(assetCode);
       return {
-        id: makeId(), assetCode, serial: assetCode, clientId: quote.clientId, name: model.name,
+        id: makeId(), assetCode, serial: assetCode, clientId: quoteAssemblyClientId(quote), name: model.name,
         category: model.category, warranty: "", notes: `Vinculado pela aprovação do ${quote.code}.`, model,
       };
     });
@@ -1493,6 +1518,7 @@ function validateDatabaseDocument(input: unknown, scope: "company" | "mobile"): 
     data.quotes.some(
       (quote) =>
         !hasClient(quote.clientId) ||
+        (scope === "company" && quote.assemblyClientId && !hasClient(quote.assemblyClientId)) ||
         (quote.orderId &&
           !data.orders.some(
             (order) =>
@@ -2318,6 +2344,10 @@ export function convertQuote(data: Database, quoteId: string): Database {
   const orderId = makeId();
   const assembly = quote.items.some((item) => item.referenceId === assemblyServiceId && item.kind === "servico");
   const orderType = assembly ? "Instalacao" : "Corretiva";
+  const site = quoteAssemblyClientId(quote) !== quote.clientId
+    ? data.clients.find((client) => client.id === quote.assemblyClientId) : undefined;
+  if (quote.assemblyClientId && quote.assemblyClientId !== quote.clientId && !site)
+    throw new Error("Cliente que receberá a montagem não encontrado. Confira o cadastro antes de gerar a OS.");
   const order: Order = {
     id: orderId,
     code: nextCode(data.orders, "OS"),
@@ -2335,9 +2365,9 @@ export function convertQuote(data: Database, quoteId: string): Database {
     details: orderDetailsSchema.parse({
       createdAt: new Date().toISOString(), ...defaultQuestionnaires(data, orderType),
       // Assembly-import items already list these models (with code and price) in the OS notes.
-      equipmentModels: structuredClone(quote.equipmentModels.filter((selection) => !quote.items.some((item) =>
-        item.kind === "servico" && item.referenceId === assemblyServiceId && selection.purpose === "Montagem" &&
-        item.quantity === selection.quantity && item.name.startsWith("Montagem — ") && item.name.endsWith(` · ${selection.name}`)))),
+      equipmentModels: structuredClone(quote.equipmentModels.filter((selection) =>
+        !quote.items.some((item) => isAssemblyItemFor(item, selection)))),
+      ...(site ? { assemblySite: assemblySiteSnapshot(site) } : {}),
     }),
     notes: `${quote.notes}\n\n${quote.items.map((item) => `${item.quantity} x ${item.name}: ${currency(item.price)}`).join("\n")}\nTotal: ${currency(total(quote))}`,
     history: [

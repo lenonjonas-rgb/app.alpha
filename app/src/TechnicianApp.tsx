@@ -345,7 +345,7 @@ function Task({ order, snapshot, busy, mutate, onDraftChange, onWorkingChange }:
       {error && <div role="alert" className="tech-error">{error}</div>}
       {notice && <p role="status" className="tech-success">{notice}</p>}
       {tab === "details" && <>
-        <section className="tech-panel"><h2><MapPin />Endereço de atendimento</h2><p>{serviceAddress || "Endereço não cadastrado."}</p>
+        <section className="tech-panel"><h2><MapPin />Endereço de atendimento</h2>{order.details?.assemblySite && <p><strong>Local da montagem:</strong> {order.details.assemblySite.name}</p>}<p>{serviceAddress || "Endereço não cadastrado."}</p>
           <button disabled={!serviceAddress} onClick={() => setRoutes(!routes)}><Navigation />Navegar até o local</button>
           {routes && <div className="tech-actions">{(["google", "waze"] as const).map((provider) => <button key={provider} onClick={async () => {
             try { await openRoute(serviceAddress, provider); } catch (cause) { setError(errorMessage(cause)); }

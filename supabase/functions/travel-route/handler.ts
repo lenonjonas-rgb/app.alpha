@@ -33,8 +33,10 @@ function records(value: unknown) {
   return value.map(object);
 }
 function serviceAddress(details: Record<string, unknown>, client: Record<string, unknown>): string {
+  const site = details.assemblySite ? object(details.assemblySite) : undefined;
+  const base = typeof site?.address === "string" ? site.address : typeof client.address === "string" ? client.address : "";
   if (!details.serviceLocation || object(details.serviceLocation).useClientAddress !== false)
-    return typeof client.address === "string" ? client.address : "";
+    return base;
   const location = object(details.serviceLocation);
   const text = (key: string) => typeof location[key] === "string" ? location[key] : "";
   return [[text("street"), text("number")].filter(Boolean).join(", "), text("complement"),

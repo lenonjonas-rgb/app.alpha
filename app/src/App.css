@@ -474,6 +474,18 @@ h1 {
 .text-button:hover {
   color: var(--red);
 }
+.text-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  color: #70757d;
+}
+.client-equipment-status {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #fff;
+  padding: 6px 0;
+}
 .icon-button {
   width: 31px;
   height: 31px;

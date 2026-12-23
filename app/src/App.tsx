@@ -55,6 +55,7 @@ import {
   displayDate,
   getOrderDetails,
   orderServiceAddress,
+  splitAssemblySelections,
   replicateOrder,
   initials,
   localDay,
@@ -2144,6 +2145,10 @@ function QuoteDetail({
             <small>Validade</small>
             <strong>{displayDate(quote.expires)}</strong>
           </div>
+          {quote.assemblyClientId && quote.assemblyClientId !== quote.clientId && <div>
+            <small>Local da montagem</small>
+            <strong>{data.clients.find((item) => item.id === quote.assemblyClientId)?.name ?? "Cliente não encontrado"}</strong>
+          </div>}
         </div>
         <div className="table-scroll">
           <table className="document-table">
@@ -2178,7 +2183,7 @@ function QuoteDetail({
             Total <b>{currency(total(quote))}</b>
           </strong>
         </div>
-        <EquipmentSelectionSummary value={quote.equipmentModels} />
+        <EquipmentSelectionSummary value={splitAssemblySelections(quote.items, quote.equipmentModels).visible} />
         {quote.approval && (
           <p className="approval-record" role="note">
             Aprovado por {quote.approval.approverName} em{" "}

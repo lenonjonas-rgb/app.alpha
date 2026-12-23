@@ -106,6 +106,15 @@ describe("histórico por unidade do cliente", () => {
     expect(orderEquipmentQuestionnaires(updated, clientId, selection, [], [equipmentId]).equipmentId).toBe(equipmentId);
   });
 
+  it("desvincula várias unidades de uma vez e recusa o lote inteiro se uma for inválida", () => {
+    const base = fixture(), clientId = base.clients[0].id;
+    const data = linkClientEquipment(base, clientId, [{ modelId: "e8", quantity: 3 }]);
+    const ids = data.equipment.slice(-3).map((unit) => unit.id);
+    expect(() => unlinkClientEquipment(data, clientId, [ids[0], "missing"])).toThrow("não está vinculado");
+    const updated = unlinkClientEquipment(data, clientId, ids.slice(0, 2));
+    expect(updated.equipment.filter((unit) => ids.includes(unit.id)).map((unit) => Boolean(unit.unlinked))).toEqual([true, true, false]);
+  });
+
   it("mostra tarefas principais e associadas, incluindo arquivadas, sem misturar unidades do mesmo modelo", () => {
     const base = fixture();
     const data = linkClientEquipment(base, base.clients[0].id, [{ modelId: "e8", quantity: 2 }]);

@@ -14,6 +14,9 @@ import {
   serviceLocationSchema,
   serviceLocationAddress,
   servicePointSchema,
+  assemblySiteSnapshot,
+  mergeAssemblySelections,
+  splitAssemblySelections,
   shiftDay,
   subtotal,
   stockAvailable,
@@ -542,8 +545,15 @@ export function EditorModal({
   const [equipmentCategory, setEquipmentCategory] = useState(savedFormValue(savedDraft, "category", equipment?.category ?? "Cardio"));
   const [selectedModels, setSelectedModels] = useState<EquipmentSelection[]>(() => {
     const saved = savedFormArray(savedDraft, "draftSelectedModels", equipmentSelectionSchema);
-    return saved ?? (editor.kind === "order" && order ? getOrderDetails(order).equipmentModels : quote?.equipmentModels ?? []);
+    const models = saved ?? (editor.kind === "order" && order ? getOrderDetails(order).equipmentModels : quote?.equipmentModels ?? []);
+    return editor.kind === "quote" ? splitAssemblySelections(lines, models).visible : models;
   });
+  const [hiddenAssemblyModels] = useState(() => editor.kind === "quote" && quote
+    ? splitAssemblySelections(quote.items, quote.equipmentModels).hidden : []);
+  const [assemblySiteClientId, setAssemblySiteClientId] = useState(() => editor.kind === "order"
+    ? savedFormValue(savedDraft, "assemblySiteClientId", order?.details?.assemblySite?.clientId ?? "") : "");
+  const assemblySiteClient = assemblySiteClientId && assemblySiteClientId !== clientId
+    ? data.clients.find((item) => item.id === assemblySiteClientId) : undefined;
   const titles: Record<FormKind, string> = {
     client: "cliente",
     equipment: "equipamento",
@@ -586,7 +596,7 @@ export function EditorModal({
 
   function previewDestination(form = new FormData(formRef.current!)) {
     const selectedClient = data.clients.find((item) => item.id === getText(form, "clientId"));
-    const address = serviceLocationAddress(orderLocation(form), selectedClient?.address ?? "");
+    const address = serviceLocationAddress(orderLocation(form), assemblySiteClient?.address ?? selectedClient?.address ?? "");
     return travelEndpoint(address, orderPoint(form));
   }
 
@@ -783,15 +793,24 @@ export function EditorModal({
               throw new Error("Selecione na OS ao menos uma unidade coberta pelo contrato.");
             const useClientAddress = form.get("useClientAddress") === "on";
             const selectedClient = current.clients.find((item) => item.id === getText(form, "clientId"));
-            if (useClientAddress && !selectedClient?.address.trim())
-              throw new Error("O cliente não possui endereço cadastrado. Informe o endereço de atendimento ou atualize o cadastro do cliente.");
+            const siteId = getText(form, "assemblySiteClientId");
+            const siteClient = siteId && siteId !== selectedClient?.id ? current.clients.find((item) => item.id === siteId) : undefined;
+            if (siteId && siteId !== selectedClient?.id && !siteClient)
+              throw new Error("O cliente do local da montagem não foi encontrado. Selecione outro cliente.");
+            const baseAddress = siteClient?.address ?? selectedClient?.address ?? "";
+            if (useClientAddress && !baseAddress.trim())
+              throw new Error(siteClient
+                ? "O cliente do local da montagem não possui endereço cadastrado. Informe o endereço de atendimento ou atualize o cadastro dele."
+                : "O cliente não possui endereço cadastrado. Informe o endereço de atendimento ou atualize o cadastro do cliente.");
             const serviceLocation = orderLocation(form);
             const servicePoint = orderPoint(form);
             if (submittedTravel && (!sameTravelEndpoint(submittedTravel.route.origin, assistanceEndpoint(current)) ||
-              !sameTravelEndpoint(submittedTravel.route.destination, travelEndpoint(serviceLocationAddress(serviceLocation, selectedClient?.address ?? ""), servicePoint))))
+              !sameTravelEndpoint(submittedTravel.route.destination, travelEndpoint(serviceLocationAddress(serviceLocation, baseAddress), servicePoint))))
               throw new Error("Os endereços mudaram. Calcule o deslocamento novamente antes de salvar.");
+            const { assemblySite: _previousSite, ...keptDetails } = previousDetails;
             const details = {
-              ...previousDetails,
+              ...keptDetails,
+              ...(siteClient ? { assemblySite: assemblySiteSnapshot(siteClient) } : {}),
               ...(!existing && selectedContract ? addMaintenanceContractCharge(previousDetails, selectedContract) : {}),
               servicePoint,
               travel: submittedTravel,
@@ -847,10 +866,12 @@ export function EditorModal({
               );
             if (!lines.length)
               throw new Error("Inclua pelo menos um produto ou serviço.");
+            const quoteClientId = getText(form, "clientId");
+            const assemblyClientId = getText(form, "assemblyClientId");
             const record: Quote = {
               id: recordId,
               code: existing?.code ?? nextCode(current.quotes, "ORC"),
-              clientId: getText(form, "clientId"),
+              clientId: quoteClientId,
               date: getText(form, "date"),
               expires: getText(form, "expires"),
               status: existing?.status ?? "Rascunho",
@@ -859,7 +880,8 @@ export function EditorModal({
               notes: getText(form, "notes"),
               orderId: existing?.orderId ?? "",
               salesOrderId: existing?.salesOrderId ?? "",
-              equipmentModels: selectedModels,
+              equipmentModels: mergeAssemblySelections(lines, selectedModels, hiddenAssemblyModels),
+              ...(assemblyClientId && assemblyClientId !== quoteClientId ? { assemblyClientId } : {}),
             };
             return { ...current, quotes: upsert(current.quotes, record) };
           }
@@ -1143,9 +1165,18 @@ export function EditorModal({
                     setEquipmentOpen(false);
                   }}
                 />
+                {(orderType === "Instalacao" || assemblySiteClientId) && <label className="field full">
+                  Local da montagem (cliente que recebe)
+                  <select name="assemblySiteClientId" value={assemblySiteClientId} onChange={(event) => setAssemblySiteClientId(event.target.value)}>
+                    <option value="">Mesmo cliente da prestação do serviço</option>
+                    {data.clients.filter((item) => item.id !== clientId && (item.active || item.id === assemblySiteClientId))
+                      .map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                  </select>
+                  <small>O cliente acima é quem contratou o serviço. Escolha aqui a academia ou condomínio onde a montagem será feita; o endereço da OS passa a ser o deste cliente.</small>
+                </label>}
                 <ServiceLocationFields
-                  key={clientId}
-                  client={data.clients.find((item) => item.id === clientId)}
+                  key={`${clientId}:${assemblySiteClient?.id ?? ""}`}
+                  client={assemblySiteClient ?? data.clients.find((item) => item.id === clientId)}
                   details={order?.clientId === clientId ? getOrderDetails(order) : undefined}
                   initialPoint={savedServicePoint(savedDraft)}
                 />
@@ -1317,6 +1348,9 @@ export function EditorModal({
             {editor.kind === "quote" && (
               <>
                 <EquipmentSelections data={data} value={selectedModels} onChange={setSelectedModels} />
+                {hiddenAssemblyModels.length > 0 && <p className="field full"><small>
+                  {hiddenAssemblyModels.length} modelo(s) do catálogo já aparecem nos itens de montagem abaixo e acompanham a quantidade desses itens.
+                </small></p>}
                 <label className="field full">
                   Cliente *
                   <select
@@ -1328,6 +1362,16 @@ export function EditorModal({
                     {clientOptions}
                   </select>
                 </label>
+                {(hiddenAssemblyModels.length > 0 || quote?.assemblyClientId || selectedModels.some((item) => item.purpose === "Montagem")) &&
+                  <label className="field full">
+                    Cliente que receberá a montagem
+                    <select name="assemblyClientId" defaultValue={quote?.assemblyClientId ?? ""}>
+                      <option value="">Mesmo cliente do orçamento</option>
+                      {data.clients.filter((item) => item.active || item.id === quote?.assemblyClientId)
+                        .map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                    </select>
+                    <small>Na OS, o cliente do orçamento será o cliente da prestação do serviço e o endereço será o deste cliente. Os equipamentos aprovados serão vinculados a ele.</small>
+                  </label>}
                 <label className="field">
                   Emissão *
                   <input

@@ -115,15 +115,19 @@ export function clientEquipmentHistory(data: Database, clientId: string, equipme
     .toSorted((a, b) => `${b.date}T${b.time}`.localeCompare(`${a.date}T${a.time}`));
 }
 
-export function unlinkClientEquipment(data: Database, clientId: string, equipmentId: string): Database {
-  const unit = data.equipment.find((item) => item.id === equipmentId && item.clientId === clientId && !item.unlinked);
-  if (!unit) throw new Error("Equipamento não está vinculado a este cliente.");
+export function unlinkClientEquipment(data: Database, clientId: string, equipmentIds: string | string[]): Database {
+  const ids = new Set(typeof equipmentIds === "string" ? [equipmentIds] : equipmentIds);
+  if (!ids.size) throw new Error("Selecione pelo menos um equipamento para desvincular.");
+  const units = data.equipment.filter((item) => ids.has(item.id) && item.clientId === clientId && !item.unlinked);
+  if (units.length !== ids.size) throw new Error("Equipamento não está vinculado a este cliente.");
   const today = localDay();
-  const contract = data.maintenanceContracts.find((item) => item.clientId === clientId &&
-    item.equipmentIds.includes(unit.id) && item.endsOn >= today && maintenanceContractLifecycle(item) !== "Cancelado");
-  if (contract) throw new Error(`O equipamento ainda está coberto pelo contrato ${contract.name}. Revise o contrato antes de desvincular.`);
+  for (const unit of units) {
+    const contract = data.maintenanceContracts.find((item) => item.clientId === clientId &&
+      item.equipmentIds.includes(unit.id) && item.endsOn >= today && maintenanceContractLifecycle(item) !== "Cancelado");
+    if (contract) throw new Error(`O equipamento ${unit.name} (${unit.assetCode ?? unit.serial}) ainda está coberto pelo contrato ${contract.name}. Revise o contrato antes de desvincular.`);
+  }
   return validateDatabase({
     ...data,
-    equipment: data.equipment.map((item) => item.id === unit.id ? { ...item, unlinked: true } : item),
+    equipment: data.equipment.map((item) => ids.has(item.id) ? { ...item, unlinked: true } : item),
   });
 }

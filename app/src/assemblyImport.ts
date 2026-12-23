@@ -18,19 +18,43 @@ export function proposalIssuers(data: Database) {
   ];
 }
 
+const documentPattern = /\b(?:[A-Z0-9]{2}\.[A-Z0-9]{3}\.[A-Z0-9]{3}\/[A-Z0-9]{4}-\d{2}|\d{3}\.\d{3}\.\d{3}-\d{2}|\d{14}|\d{11})\b/gi;
+const normalizedDocument = (value: string) => value.replace(/[^a-z0-9]/gi, "").toUpperCase();
+
+function matchesCompany(text: string, company: { name: string; document: string }) {
+  const words = ` ${proposalSearchKey(text)} `;
+  const documents = new Set((text.match(documentPattern) ?? []).map(normalizedDocument));
+  const document = normalizedDocument(company.document);
+  const name = proposalSearchKey(company.name);
+  return (!!document && documents.has(document)) || (name.length >= 5 && words.includes(` ${name} `));
+}
+
 export function detectProposalIssuer(data: Database, text: string) {
   const labeled = text.split("\n").filter((line) => /^(?:emitente|fornecedor|fabricante|vendedor)\s*[:-]/i.test(line.trim())).join("\n");
   const header = (labeled || text.slice(0, 2500)).split(/\n\s*(?:cliente|destinat[aá]rio|comprador)\b/i)[0];
-  const words = ` ${proposalSearchKey(header)} `;
-  const documents = new Set((header.match(/\b(?:[A-Z0-9]{2}\.[A-Z0-9]{3}\.[A-Z0-9]{3}\/[A-Z0-9]{4}-\d{2}|\d{14})\b/gi) ?? [])
-    .map((value) => value.replace(/[^a-z0-9]/gi, "").toUpperCase()));
-  const matches = proposalIssuers(data).filter((company) => {
-    const name = proposalSearchKey(company.name);
-    return documents.has(company.document.replace(/[^a-z0-9]/gi, "").toUpperCase())
-      || (name.length >= 5 && words.includes(` ${name} `));
-  });
+  const matches = proposalIssuers(data).filter((company) => matchesCompany(header, company));
   if (matches.length === 1) return matches[0].value;
   return "";
+}
+
+/** Client billed for the assembly: the issuer itself, or the client with the same document/name as the supplier. */
+export function serviceClientForIssuer(data: Database, issuer: string) {
+  const company = proposalIssuers(data).find((item) => item.value === issuer);
+  if (!company) return "";
+  if (issuer.startsWith("client:")) return company.id;
+  const document = normalizedDocument(company.document);
+  const matches = data.clients.filter((client) => client.active &&
+    (document ? normalizedDocument(client.document) === document : proposalSearchKey(client.name) === proposalSearchKey(company.name)));
+  return matches.length === 1 ? matches[0].id : "";
+}
+
+/** Client that receives the assembly, read from the "Cliente/Destinatário/Local de montagem" sections of the proposal. */
+export function detectProposalRecipient(data: Database, text: string, excludeClientId = "") {
+  const sections = text.split(/(?:^|\n)[^\S\n]*(?:cliente|destinat[aá]rio|comprador|local\s+d[aeo]\s+(?:montagem|entrega|instala[cç][aã]o)|entregar\s+em)\b/i).slice(1);
+  if (!sections.length) return "";
+  const segment = sections.map((section) => section.slice(0, 600)).join("\n");
+  const matches = data.clients.filter((client) => client.active && client.id !== excludeClientId && matchesCompany(segment, client));
+  return matches.length === 1 ? matches[0].id : "";
 }
 
 export function catalogByCode(data: Database) {
@@ -66,7 +90,7 @@ const quoteRowSchema = catalogRowSchema.extend({
 });
 
 export function saveAssemblyImport(data: Database, input: {
-  mode: ImportMode; company: string; rows: AssemblyRow[]; clientId: string; quoteId: string; brand?: string; line?: string;
+  mode: ImportMode; company: string; rows: AssemblyRow[]; clientId: string; assemblyClientId?: string; quoteId: string; brand?: string; line?: string;
 }): Database {
   if (!proposalIssuers(data).some((item) => item.value === input.company))
     throw new Error("Selecione a empresa emitente da proposta.");
@@ -117,12 +141,16 @@ export function saveAssemblyImport(data: Database, input: {
   if (input.mode === "catalog")
     return models.length ? validateDatabase({ ...current, equipmentModels: [...current.equipmentModels, ...models] }) : data;
   if (!data.clients.some((client) => client.id === input.clientId && client.active))
+    throw new Error("Selecione o cliente da prestação do serviço (empresa emitente).");
+  const assemblyClientId = input.assemblyClientId || input.clientId;
+  if (!data.clients.some((client) => client.id === assemblyClientId && client.active))
     throw new Error("Selecione o cliente que receberá a montagem.");
   const date = localDay();
   const quote: Quote = {
     id: input.quoteId, code: nextCode(data.quotes, "ORC"), clientId: input.clientId, date, expires: shiftDay(date, 15),
     status: "Rascunho", items: [...items.values()], discount: 0, notes: "", orderId: "", salesOrderId: "",
     equipmentModels: [...selections.values()],
+    ...(assemblyClientId !== input.clientId ? { assemblyClientId } : {}),
   };
   const services = data.services.some((service) => service.id === assemblyServiceId)
     ? data.services : [...data.services, { id: assemblyServiceId, name: "Montagem de equipamentos", price: 0 }];

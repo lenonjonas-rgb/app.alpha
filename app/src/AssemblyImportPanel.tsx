@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Modal } from "./components";
 import { currency, makeId, supplierEquipmentKey } from "./domain";
 import type { Database } from "./domain";
-import { catalogByCode, detectProposalIssuer, newCatalogRows, proposalIssuers, proposalSearchKey, saveAssemblyImport } from "./assemblyImport";
+import { catalogByCode, detectProposalIssuer, detectProposalRecipient, newCatalogRows, proposalIssuers, proposalSearchKey, saveAssemblyImport, serviceClientForIssuer } from "./assemblyImport";
 import type { AssemblyRow, ImportMode, ProposalRow } from "./assemblyImport";
 import { mappedRows, tableDefaults } from "./proposalTables";
 import type { Mapping, ProposalTable } from "./proposalTables";
@@ -26,7 +26,7 @@ export function AssemblyImportPanel(props: Props) {
     {notice && <p role="status">{notice}</p>}
     {open && <ImportDialog {...props} onClose={() => setOpen(false)} onSaved={(id) => {
       setOpen(false);
-      setNotice(props.mode === "catalog" ? "Equipamentos cadastrados." : "Orçamento de montagem criado em rascunho. Os equipamentos serão vinculados ao cliente quando ele for aprovado.");
+      setNotice(props.mode === "catalog" ? "Equipamentos cadastrados." : "Orçamento de montagem criado em rascunho. Os equipamentos serão vinculados ao cliente que receberá a montagem quando ele for aprovado.");
       if (props.mode === "quote") props.onOpenQuote?.(id);
     }} />}
   </section>;
@@ -64,6 +64,21 @@ function TableMapping({ source, onApply, disabled, mode }: { source: Source; onA
   </details>;
 }
 
+function ClientSelect({ data, label, search, placeholder, value, query, hint, onQuery, onChange }: {
+  data: Database; label: string; search: string; placeholder: string; value: string; query: string; hint: string;
+  onQuery: (value: string) => void; onChange: (value: string) => void;
+}) {
+  return <>
+    <label className="field">{search}<input type="search" value={query} onChange={(event) => onQuery(event.target.value)} placeholder="Nome ou CPF/CNPJ" /></label>
+    <label className="field">{label}<select required value={value} onChange={(event) => onChange(event.target.value)}>
+      <option value="">{placeholder}</option>
+      {data.clients.filter((item) => item.active && (item.id === value ||
+        proposalSearchKey(`${item.name} ${item.document}`).includes(proposalSearchKey(query))))
+        .map((item) => <option key={item.id} value={item.id}>{item.name}{item.group ? ` (${item.group})` : ""}</option>)}
+    </select><small>{hint}</small></label>
+  </>;
+}
+
 function ImportDialog({ data, commit, mode, onClose, onSaved }: Props & { onClose: () => void; onSaved: (id: string) => void }) {
   const [company, setCompany] = useState("");
   const [brand, setBrand] = useState("");
@@ -71,6 +86,9 @@ function ImportDialog({ data, commit, mode, onClose, onSaved }: Props & { onClos
   const [query, setQuery] = useState("");
   const [clientId, setClientId] = useState("");
   const [clientQuery, setClientQuery] = useState("");
+  const [assemblyClientId, setAssemblyClientId] = useState("");
+  const [assemblyQuery, setAssemblyQuery] = useState("");
+  const [detectedClients, setDetectedClients] = useState({ service: "", assembly: "" });
   const [rows, setRows] = useState<DraftRow[]>([]);
   const [sources, setSources] = useState<Source[]>([]);
   const [readText, setReadText] = useState<{ label: string; text: string; recognized: boolean }[]>([]);
@@ -93,6 +111,9 @@ function ImportDialog({ data, commit, mode, onClose, onSaved }: Props & { onClos
   const chooseCompany = (value: string) => {
     setCompany(value);
     if (!brand.trim()) setBrand(companies.find((item) => item.value === value)?.name ?? "");
+    const serviceClient = value ? serviceClientForIssuer(data, value) : "";
+    if (mode === "quote" && serviceClient) setClientId(serviceClient);
+    return serviceClient;
   };
   const visibleCompanies = companies.filter((item) => item.value === company ||
     proposalSearchKey(`${item.name} ${item.document}`).includes(proposalSearchKey(query)));
@@ -108,7 +129,7 @@ function ImportDialog({ data, commit, mode, onClose, onSaved }: Props & { onClos
     setError("");
     setSuggestion("");
     const tables: Source[] = [], drafts: DraftRow[] = [], issues: string[] = [];
-    const extracted: typeof readText = [], issuers: string[] = [];
+    const extracted: typeof readText = [], issuers: string[] = [], texts: string[] = [];
     try {
       const { readAssemblyProposal } = await import("./readAssemblyProposal");
       for (const file of files) {
@@ -116,6 +137,7 @@ function ImportDialog({ data, commit, mode, onClose, onSaved }: Props & { onClos
         try {
           const result = await readAssemblyProposal(file, forceOcr, setProgress);
           issuers.push(detectProposalIssuer(data, result.text));
+          texts.push(result.text);
           if (result.documentText || !result.tables.length)
             extracted.push({ label: file.name, text: result.text, recognized: result.tables.length > 0 });
           for (const table of result.tables) {
@@ -132,7 +154,13 @@ function ImportDialog({ data, commit, mode, onClose, onSaved }: Props & { onClos
       if (names.size > 1) return;
       const detected = issuers.length && issuers.every((issuer) => issuer && issuer === issuers[0]) ? issuers[0] : "";
       setSuggestion(detected);
-      chooseCompany(detected);
+      const serviceClient = chooseCompany(detected);
+      if (mode === "quote") {
+        const recipients = new Set(texts.map((text) => detectProposalRecipient(data, text, serviceClient)).filter(Boolean));
+        const recipient = recipients.size === 1 ? [...recipients][0] : "";
+        if (recipient) setAssemblyClientId(recipient);
+        setDetectedClients({ service: serviceClient, assembly: recipient });
+      }
       setRows(drafts);
       setSources(tables);
       setReadText(extracted);
@@ -152,7 +180,7 @@ function ImportDialog({ data, commit, mode, onClose, onSaved }: Props & { onClos
     event.preventDefault();
     if (progress || saving) return;
     const quoteId = makeId();
-    const input = { mode, company, rows: visibleRows, clientId, quoteId, brand, line };
+    const input = { mode, company, rows: visibleRows, clientId, assemblyClientId, quoteId, brand, line };
     setError("");
     setPendingRows(visibleRows);
     try {
@@ -208,13 +236,16 @@ function ImportDialog({ data, commit, mode, onClose, onSaved }: Props & { onClos
             </label>
           </>}
           {mode === "quote" && <>
-            <label className="field">Buscar cliente da montagem<input type="search" value={clientQuery} onChange={(event) => setClientQuery(event.target.value)} /></label>
-            <label className="field">Cliente da montagem *<select required value={clientId} onChange={(event) => setClientId(event.target.value)}>
-              <option value="">Selecione o cliente que receberá a montagem</option>
-              {data.clients.filter((item) => item.active && (item.id === clientId ||
-                proposalSearchKey(`${item.name} ${item.document}`).includes(proposalSearchKey(clientQuery))))
-                .map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </select></label>
+            <ClientSelect data={data} label="Cliente da prestação do serviço (emitente) *" search="Buscar cliente da prestação"
+              placeholder="Selecione o cliente que contratou a montagem" value={clientId} query={clientQuery}
+              onQuery={setClientQuery} onChange={setClientId}
+              hint={detectedClients.service && detectedClients.service === clientId ? "Identificado pela empresa emitente. Confira antes de salvar."
+                : "Empresa que emitiu a proposta e contratou o serviço. Se não estiver em Clientes, cadastre-a antes."} />
+            <ClientSelect data={data} label="Cliente que receberá a montagem *" search="Buscar cliente da montagem"
+              placeholder="Selecione onde a montagem será feita" value={assemblyClientId} query={assemblyQuery}
+              onQuery={setAssemblyQuery} onChange={setAssemblyClientId}
+              hint={detectedClients.assembly && detectedClients.assembly === assemblyClientId ? "Identificado no arquivo. Confira antes de salvar."
+                : "Academia ou condomínio onde os equipamentos serão montados e vinculados. O endereço da OS será o deste cliente."} />
           </>}
         </div>
         <div className="section-heading"><h3>Prévia — {previewRows.length} linha(s)</h3>

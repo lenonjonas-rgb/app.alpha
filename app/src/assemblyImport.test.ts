@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { convertQuote, changeQuoteStatus, demoDatabase, getOrderDetails, total, validateDatabase } from "./domain";
+import { convertQuote, changeQuoteStatus, demoDatabase, getOrderDetails, mergeAssemblySelections, orderServiceAddress, splitAssemblySelections, total, validateDatabase } from "./domain";
 import { EquipmentBrandCatalog } from "./EquipmentBrandCatalog";
 import { saveCatalogEquipment } from "./equipmentCatalogData";
-import { detectProposalIssuer, newCatalogRows, proposalIssuers, saveAssemblyImport } from "./assemblyImport";
+import { detectProposalIssuer, detectProposalRecipient, newCatalogRows, proposalIssuers, saveAssemblyImport, serviceClientForIssuer } from "./assemblyImport";
 import { mappedRows, parseProposalCsv, readPositionedProposal, tableDefaults } from "./proposalTables";
 
 const company = "supplier:factory";
@@ -135,6 +135,43 @@ describe("importação de propostas de montagem", () => {
     expect(getOrderDetails(installed.orders.at(-1)!).equipmentModels).toEqual([]);
     expect(installed.equipment).toEqual(approved.equipment);
     expect(() => convertQuote(installed, quote.id)).toThrow("ja possui");
+  });
+
+  it("separa o emitente (cliente do serviço) do cliente que recebe a montagem até a OS", () => {
+    const data = base();
+    data.clients[0] = { ...data.clients[0], name: "Revenda Fitness", document: "11222333000181", group: "Revendedor" };
+    data.clients[1] = { ...data.clients[1], name: "Academia Dallas", document: "", address: "Rua Dallas, 10 - Campinas" };
+    const [issuer, site] = data.clients;
+    expect(serviceClientForIssuer(data, company)).toBe(issuer.id);
+    expect(serviceClientForIssuer(data, `client:${issuer.id}`)).toBe(issuer.id);
+    const text = "Revenda Fitness CNPJ 11.222.333/0001-81\nCliente: Academia Dallas\nItens";
+    expect(detectProposalRecipient(data, text, issuer.id)).toBe(site.id);
+    expect(detectProposalRecipient(data, "Revenda Fitness\nItens", issuer.id)).toBe("");
+
+    const catalog = saveAssemblyImport(data, { mode: "catalog", company, rows: [row], clientId: "", quoteId: "", brand: "Fábrica Padrão" });
+    expect(() => saveAssemblyImport(catalog, { mode: "quote", company, rows: [row], clientId: "", assemblyClientId: site.id, quoteId: "q" }))
+      .toThrow("prestação do serviço");
+    const drafted = saveAssemblyImport(catalog, { mode: "quote", company, rows: [row], clientId: issuer.id, assemblyClientId: site.id, quoteId: "q" });
+    expect(drafted.quotes.at(-1)).toMatchObject({ clientId: issuer.id, assemblyClientId: site.id });
+    const approved = changeQuoteStatus(drafted, "q", "Aprovado", { userId: "owner", name: "Gestor" });
+    expect(approved.equipment.slice(data.equipment.length).every((unit) => unit.clientId === site.id)).toBe(true);
+    const order = convertQuote(approved, "q").orders.at(-1)!;
+    expect(order.clientId).toBe(issuer.id);
+    expect(order.details?.assemblySite).toEqual({ clientId: site.id, name: "Academia Dallas", address: "Rua Dallas, 10 - Campinas" });
+    expect(orderServiceAddress(order, issuer)).toBe("Rua Dallas, 10 - Campinas");
+  });
+
+  it("oculta no editor os modelos já lançados como montagem e acompanha a quantidade do item", () => {
+    const data = base();
+    const catalog = saveAssemblyImport(data, { mode: "catalog", company, rows: [row], clientId: "", quoteId: "", brand: "Fábrica Padrão" });
+    const quote = saveAssemblyImport(catalog, { mode: "quote", company, rows: [row], clientId: data.clients[0].id, quoteId: "q" }).quotes.at(-1)!;
+    const manual = { ...quote.equipmentModels[0], name: "Outro modelo", purpose: "Manutenção" as const };
+    const { visible, hidden } = splitAssemblySelections(quote.items, [...quote.equipmentModels, manual]);
+    expect(visible).toEqual([manual]);
+    expect(hidden).toEqual(quote.equipmentModels);
+    expect(mergeAssemblySelections([{ ...quote.items[0], quantity: 7 }], visible, hidden))
+      .toEqual([manual, { ...hidden[0], quantity: 7 }]);
+    expect(mergeAssemblySelections([], visible, hidden)).toEqual([manual]);
   });
 
   it("lista cadastros manuais e importados na mesma tabela, mesmo com fornecedor inativo", () => {

@@ -663,6 +663,10 @@ export function OrderWorkspace({
                       <dt>Cliente</dt>
                       <dd>{client.name}</dd>
                     </div>
+                    {order.details?.assemblySite && <div>
+                      <dt>Local da montagem</dt>
+                      <dd>{order.details.assemblySite.name}</dd>
+                    </div>}
                     <div>
                       <dt>Endereço de atendimento</dt>
                       <dd>{orderServiceAddress(order, client) || "Não informado"}</dd>
@@ -2633,6 +2637,7 @@ export function OrderPrintable({
   const taskRows = [
     ...(show.client ? [
       ["Cliente", client.name],
+      ...(order.details?.assemblySite ? [["Local da montagem", order.details.assemblySite.name]] : []),
       ["CPF/CNPJ", client.document || "Não informado"],
       ["Endereço de atendimento", orderServiceAddress(order, client)],
       ["Endereço cadastrado", client.address],

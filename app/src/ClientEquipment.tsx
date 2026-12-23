@@ -23,20 +23,34 @@ export function ClientEquipment({ client, data, commit, onClose, onEdit, onEditU
   const [historyId, setHistoryId] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [saving, setSaving] = useState(false);
+  const [pending, setPending] = useState(0);
+  const saving = pending > 0;
   const [showUnlinked, setShowUnlinked] = useState(false);
+  const [selected, setSelected] = useState<string[]>([]);
   const units = data.equipment.filter((item) => item.clientId === client.id && !item.unlinked);
   const unlinked = data.equipment.filter((item) => item.clientId === client.id && item.unlinked);
+  const selectedUnits = units.filter((unit) => selected.includes(unit.id));
   const models = data.equipmentModels.filter((model) => model.brandId === brandId && !model.archived &&
     data.equipmentBrands.some((brand) => brand.id === brandId && !brand.archived));
   const lines = [...new Set(models.map((model) => model.line ?? ""))].sort();
   const equipment = [...units, ...unlinked].find((item) => item.id === historyId);
   const history = equipment ? clientEquipmentHistory(data, client.id, equipment.id) : [];
+  // Saves are queued by useDatabase, so several actions may run in sequence without waiting.
   async function save(update: (current: Database) => Database, message: string) {
-    setError(""); setNotice(""); setSaving(true);
+    setError(""); setNotice("Salvando…"); setPending((count) => count + 1);
     try { await commit(update); setNotice(message); return true; }
-    catch (cause) { setError(errorMessage(cause)); return false; }
-    finally { setSaving(false); }
+    catch (cause) { setNotice(""); setError(errorMessage(cause)); return false; }
+    finally { setPending((count) => count - 1); }
+  }
+  function unlink(ids: string[]) {
+    const chosen = units.filter((unit) => ids.includes(unit.id));
+    if (!chosen.length) return;
+    const label = chosen.length === 1 ? `${chosen[0].name} (${chosen[0].assetCode ?? chosen[0].serial})` : `${chosen.length} equipamentos`;
+    if (!window.confirm(`Desvincular ${label} deste cliente? O histórico será mantido.`)) return;
+    try { unlinkClientEquipment(data, client.id, ids); } catch (cause) { setNotice(""); setError(errorMessage(cause)); return; }
+    setSelected((current) => current.filter((id) => !ids.includes(id)));
+    void save((current) => unlinkClientEquipment(current, client.id, ids),
+      chosen.length === 1 ? "Equipamento desvinculado. O histórico foi mantido." : `${chosen.length} equipamentos desvinculados. O histórico foi mantido.`);
   }
   return <Modal title={`Cadastro do cliente · ${client.name}`} onClose={onClose} wide>
     <div className="modal-body client-equipment">
@@ -50,8 +64,10 @@ export function ClientEquipment({ client, data, commit, onClose, onEdit, onEditU
         <button className="button secondary" onClick={onEdit}>Editar dados do cliente</button>
         <button className="button primary" disabled={!client.active || saving} onClick={() => { setLinking(!linking); setError(""); setNotice(""); }}>Vincular equipamento</button>
       </div>
-      {error && <p role="alert" className="error-message">{error}</p>}
-      {notice && <p role="status">{notice}</p>}
+      {(error || notice) && <div className="client-equipment-status">
+        {error && <p role="alert" className="error-message">{error}</p>}
+        {notice && <p role="status">{notice}</p>}
+      </div>}
       {linking && <form className="equipment-link-form" onSubmit={async (event) => {
         event.preventDefault();
         if (saving) return;
@@ -105,9 +121,21 @@ export function ClientEquipment({ client, data, commit, onClose, onEdit, onEditU
         <p>O código identifica a unidade no cliente. Vincule a unidade à tarefa para registrar o atendimento no histórico correto.</p>
         {!!unlinked.length && <label className="checkbox-field"><input type="checkbox" checked={showUnlinked}
           onChange={(event) => setShowUnlinked(event.target.checked)} /> Mostrar desvinculados</label>}
+        {units.length > 0 && <div className="row-actions">
+          <button type="button" className="button secondary" disabled={!selectedUnits.length}
+            onClick={() => unlink(selectedUnits.map((unit) => unit.id))}>Desvincular selecionados ({selectedUnits.length})</button>
+        </div>}
         <div className="table-scroll"><table>
-          <thead><tr><th>Código / identificação</th><th>Marca</th><th>Linha</th><th>Equipamento</th><th>Ações</th></tr></thead>
+          <thead><tr>
+            <th>{units.length > 0 && <input type="checkbox" aria-label="Selecionar todos os equipamentos vinculados"
+              checked={selectedUnits.length === units.length}
+              onChange={(event) => setSelected(event.target.checked ? units.map((unit) => unit.id) : [])} />}</th>
+            <th>Código / identificação</th><th>Marca</th><th>Linha</th><th>Equipamento</th><th>Ações</th>
+          </tr></thead>
           <tbody>{(showUnlinked ? [...units, ...unlinked] : units).map((unit) => <tr key={unit.id}>
+            <td>{!unit.unlinked && <input type="checkbox" aria-label={`Selecionar ${unit.assetCode ?? unit.serial}`}
+              checked={selected.includes(unit.id)}
+              onChange={(event) => setSelected((current) => event.target.checked ? [...current, unit.id] : current.filter((id) => id !== unit.id))} />}</td>
             <td className="equipment-code">{unit.assetCode ?? unit.serial}</td>
             <td>{unit.model?.brand || "Não informada"}</td><td>{unit.model?.line || "Sem linha"}</td><td>{unit.name}{unit.unlinked && " · Desvinculado"}</td>
             <td><div className="row-actions">
@@ -115,10 +143,7 @@ export function ClientEquipment({ client, data, commit, onClose, onEdit, onEditU
               {!unit.unlinked && <>
                 {onEditUnit && <button className="text-button" aria-label={`Editar ${unit.assetCode ?? unit.serial}`} onClick={() => onEditUnit(unit.id)}>Editar</button>}
                 <button className="text-button" aria-label={`Criar tarefa para ${unit.assetCode ?? unit.serial}`} onClick={() => onCreateTask(unit.id)} disabled={!client.active}>Criar tarefa</button>
-                <button className="text-button" aria-label={`Desvincular ${unit.assetCode ?? unit.serial}`} disabled={saving} onClick={() => {
-                  if (window.confirm(`Desvincular ${unit.name} (${unit.assetCode ?? unit.serial}) deste cliente? O histórico será mantido.`))
-                    void save((current) => unlinkClientEquipment(current, client.id, unit.id), "Equipamento desvinculado. O histórico foi mantido.");
-                }}>Desvincular</button>
+                <button className="text-button" aria-label={`Desvincular ${unit.assetCode ?? unit.serial}`} onClick={() => unlink([unit.id])}>Desvincular</button>
               </>}
             </div></td>
           </tr>)}</tbody>
