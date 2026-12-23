@@ -91,6 +91,8 @@ export function orderEquipmentQuestionnaires(
   if (new Set(ids).size !== ids.length) throw new Error("Selecione cada equipamento apenas uma vez.");
   if (ids.some((id) => !data.equipment.some((item) => item.id === id && item.clientId === clientId)))
     throw new Error("Um dos equipamentos selecionados não pertence ao cliente. Confira a seleção.");
+  if (data.equipment.some((item) => item.unlinked && ids.includes(item.id) && !previousEquipmentIds.includes(item.id)))
+    throw new Error("Um dos equipamentos foi desvinculado do cliente. Remova a unidade da seleção.");
   if (checklists.some((item) => item.equipmentId && !ids.includes(item.equipmentId)))
     throw new Error("Há questionários vinculados a um equipamento desmarcado. Ajuste esses vínculos em Mais informações antes de removê-lo.");
   let result = checklists;

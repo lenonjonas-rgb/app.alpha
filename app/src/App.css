@@ -1268,12 +1268,17 @@ td .record-link strong {
   padding-top: 16px;
 }
 .client-equipment,
-.equipment-link-form,
+.equipment-link-fields,
 .equipment-history {
   display: grid;
   gap: 18px;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.equipment-link-fields {
+  border: 0;
+  padding: 0;
+  margin: 0;
 }
 .client-equipment .row-actions {
   flex-wrap: wrap;

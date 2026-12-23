@@ -79,6 +79,7 @@ const equipmentSchema = z.object({
   notes: z.string(),
   model: equipmentModelSnapshotSchema.optional(),
   assetCode: z.string().trim().min(1).max(100).optional(),
+  unlinked: z.literal(true).optional(),
 });
 export const attachmentSchema = z
   .object({
@@ -1138,6 +1139,8 @@ export function replicateOrder(
   const original = data.orders.find((item) => item.id === orderId);
   if (!original) throw new Error("OS nao encontrada.");
   const originalDetails = getOrderDetails(original);
+  if (data.equipment.some((item) => item.unlinked && [original.equipmentId, ...originalDetails.equipmentIds].includes(item.id)))
+    throw new Error("A OS possui equipamento desvinculado. Crie uma nova OS selecionando equipamentos vinculados ao cliente.");
   assertSingleEquipmentQuestionnaire(originalDetails.checklists);
   const details = {
     ...originalDetails,

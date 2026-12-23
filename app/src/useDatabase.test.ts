@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { User } from "@supabase/supabase-js";
-import { demoDatabase } from "./domain";
+import { changeQuoteStatus, convertQuote, demoDatabase } from "./domain";
+import type { Database } from "./domain";
 import { saveAssemblyImport } from "./assemblyImport";
 
 const hooks = vi.hoisted(() => ({
@@ -53,7 +54,11 @@ vi.mock("./supabase", () => ({
         maybeSingle: async () => ({ data: { company_id: "company", role: "owner" }, error: null }),
         single: async () => {
           server.reads.push(`${table}:${selection}`);
-          return { data: { revision: server.revision, payload: structuredClone(server.data) }, error: server.error };
+          const payload = structuredClone(server.data) as Database;
+          return {
+            data: { revision: server.revision, ...(selection.includes("->quotes") ? { quotes: payload.quotes } : { payload }) },
+            error: server.error,
+          };
         },
       };
       return query;
@@ -67,6 +72,8 @@ const user: User = {
   id: "owner", email: "owner@example.test", aud: "authenticated",
   created_at: "2026-01-01T12:00:00Z", app_metadata: {}, user_metadata: {},
 };
+const cacheKey = "alpha-tec.company-cache.v1.owner";
+const officialApproval = { at: "2026-12-23T09:00:00.000Z", approverName: "Responsável oficial" };
 let cleanup: (() => void) | void;
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -112,8 +119,11 @@ afterEach(() => {
 
 describe("sincronização da empresa", () => {
   it("só confirma o catálogo após a gravação e o reencontra ao carregar do servidor", async () => {
+    const data = demoDatabase();
+    data.clients[0].group = "Revendedor";
+    server.data = data;
     await start();
-    const client = demoDatabase().clients[0];
+    const client = data.clients[0];
     const input = { mode: "catalog" as const, company: `client:${client.id}`, clientId: client.id, quoteId: "", brand: "Movement",
       rows: [{ code: "M-01", description: "Esteira", quantity: "", price: "150" }] };
     const pending = deferred<void>();
@@ -130,13 +140,89 @@ describe("sincronização da empresa", () => {
     pending.resolve();
     await save;
     expect(confirmed).toHaveBeenCalledOnce();
-    sessionStorage.removeItem("alpha-tec.company-cache.v1.owner");
+    sessionStorage.removeItem(cacheKey);
     await render().cloud.retry();
     const reloaded = render().data!;
     const quote = saveAssemblyImport(reloaded, {
       ...input, mode: "quote", quoteId: "assembly-cloud", rows: [{ ...input.rows[0], quantity: "2" }],
     });
     expect(quote.quotes.at(-1)?.items).toMatchObject([{ quantity: 2, price: 15000 }]);
+  });
+
+  it("usa a aprovação confirmada pelo servidor na OS que entrou na fila antes da confirmação", async () => {
+    await start();
+    const quoteId = render().data!.quotes[0].id;
+    const pending = deferred<void>();
+    server.rpc.mockImplementationOnce(async (_name, { p_payload }: { p_payload: Database }) => {
+      await pending.promise;
+      const saved = structuredClone(p_payload);
+      Object.assign(saved.quotes[0].approval!, officialApproval);
+      server.data = saved;
+      server.revision = 1;
+      return { data: 1, error: null };
+    }).mockImplementationOnce(async (_name, { p_payload }: { p_payload: Database }) => {
+      const stored = server.data as Database;
+      if (JSON.stringify(p_payload.quotes[0].approval) !== JSON.stringify(stored.quotes[0].approval))
+        return { data: null, error: { message: "Os termos de um orçamento aprovado são imutáveis." } };
+      server.data = structuredClone(p_payload);
+      server.revision = 2;
+      return { data: 2, error: null };
+    });
+
+    const approval = render().commit((data) => changeQuoteStatus(data, quoteId, "Aprovado", {
+      userId: user.id, name: user.email!,
+    }, "2000-01-01T00:00:00.000Z"));
+    const order = render().commit((data) => convertQuote(data, quoteId));
+    const queuedOrderId = render().data!.quotes[0].orderId;
+    pending.resolve();
+
+    await Promise.all([approval, order]);
+    expect(queuedOrderId).not.toBe("");
+    expect(server.rpc.mock.calls[1][1].p_expected_revision).toBe(1);
+    expect(render().data?.quotes[0]).toMatchObject({ orderId: queuedOrderId, approval: officialApproval });
+    expect(render().data?.orders.some((item) => item.id === queuedOrderId)).toBe(true);
+    await render().cloud.retry();
+    expect(render().data?.quotes[0]).toMatchObject({ orderId: queuedOrderId, approval: officialApproval });
+    expect(server.reads).toEqual(["company_data:payload, revision", "company_data:revision, quotes:payload->quotes", "company_data:revision"]);
+  });
+
+  it("descarta o cache anterior à confirmação de aprovações mesmo quando a revisão coincide", async () => {
+    const draft = demoDatabase();
+    const optimistic = changeQuoteStatus(draft, draft.quotes[0].id, "Aprovado", {
+      userId: user.id, name: user.email!,
+    }, "2000-01-01T00:00:00.000Z");
+    const saved = structuredClone(optimistic);
+    Object.assign(saved.quotes[0].approval!, officialApproval);
+    sessionStorage.setItem(cacheKey, JSON.stringify({ companyId: "company", revision: 1, data: optimistic }));
+    server.data = saved;
+    server.revision = 1;
+    await start();
+    expect(render().data?.quotes[0].approval).toMatchObject(officialApproval);
+    expect(server.reads).toEqual(["company_data:payload, revision"]);
+  });
+
+  it("não reenvia a OS enfileirada se outra sessão gravou entre a aprovação e sua leitura", async () => {
+    await start();
+    const quoteId = render().data!.quotes[0].id;
+    server.rpc.mockImplementationOnce(async (_name, { p_payload }: { p_payload: Database }) => {
+      const saved = structuredClone(p_payload);
+      Object.assign(saved.quotes[0].approval!, officialApproval);
+      saved.settings.company = "Alterado em outra sessão";
+      server.data = saved;
+      server.revision = 2;
+      return { data: 1, error: null };
+    });
+
+    const approval = render().commit((data) => changeQuoteStatus(data, quoteId, "Aprovado", {
+      userId: user.id, name: user.email!,
+    }));
+    const order = render().commit((data) => convertQuote(data, quoteId));
+
+    await expect(approval).rejects.toThrow("outra sessão");
+    await expect(order).rejects.toThrow("Gravação cancelada");
+    expect(server.rpc).toHaveBeenCalledOnce();
+    expect(render().data?.settings.company).toBe("Alterado em outra sessão");
+    expect(render().data?.quotes[0]).toMatchObject({ orderId: "", approval: officialApproval });
   });
 
   it("não recarrega dados ou perde alterações quando SIGNED_IN se repete ao voltar à aba", async () => {
@@ -157,16 +243,16 @@ describe("sincronização da empresa", () => {
   });
 
   it("valida a revisão do cache sem baixar novamente o documento, inclusive na revisão zero", async () => {
-    sessionStorage.setItem("alpha-tec.company-cache.v1.owner",
-      JSON.stringify({ companyId: "company", revision: 0, data: server.data }));
+    sessionStorage.setItem(cacheKey,
+      JSON.stringify({ version: 2, companyId: "company", revision: 0, data: server.data }));
     await start();
     await vi.waitFor(() => expect(render().cloud.syncState).toBe("synced"));
     expect(server.reads).toEqual(["company_data:revision"]);
   });
 
   it("baixa a versão nova quando a revisão do servidor mudou", async () => {
-    sessionStorage.setItem("alpha-tec.company-cache.v1.owner",
-      JSON.stringify({ companyId: "company", revision: 0, data: demoDatabase() }));
+    sessionStorage.setItem(cacheKey,
+      JSON.stringify({ version: 2, companyId: "company", revision: 0, data: demoDatabase() }));
     const updated = demoDatabase();
     updated.settings.company = "Empresa atualizada";
     server.data = updated;

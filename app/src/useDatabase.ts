@@ -2,12 +2,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { User } from "@supabase/supabase-js";
 import { z } from "zod";
 import {
+  databaseSchema,
   demoDatabase,
   emptyDatabase,
   STORAGE_KEY,
   validateDatabase,
 } from "./domain";
-import type { Database } from "./domain";
+import type { Database, Quote } from "./domain";
 import type { CompanyRegistration } from "./cnpj";
 import {
   cloudConfigurationError,
@@ -25,11 +26,13 @@ type DatabaseState = {
 };
 
 type CompanyCache = {
+  version: number;
   companyId: string;
   revision: number;
   data: Database;
 };
 
+const companyCacheVersion = 2;
 const companyCacheKey = (userId: string) =>
   `alpha-tec.company-cache.v1.${userId}`;
 
@@ -38,6 +41,10 @@ function readCompanyCache(userId: string): CompanyCache | null {
     const saved = sessionStorage.getItem(companyCacheKey(userId));
     if (!saved) return null;
     const cache = JSON.parse(saved) as CompanyCache;
+    if (cache.version !== companyCacheVersion) {
+      sessionStorage.removeItem(companyCacheKey(userId));
+      return null;
+    }
     if (
       typeof cache.companyId !== "string" ||
       !cache.companyId ||
@@ -66,11 +73,31 @@ function writeCompanyCache(
   try {
     sessionStorage.setItem(
       companyCacheKey(userId),
-      JSON.stringify({ companyId, revision, data }),
+      JSON.stringify({ version: companyCacheVersion, companyId, revision, data }),
     );
   } catch (error) {
     console.warn("Não foi possível atualizar o cache temporário da empresa.", error);
   }
+}
+
+type QuoteApproval = NonNullable<Quote["approval"]>;
+type ApprovalCorrections = Map<string, { provisional: QuoteApproval; confirmed: QuoteApproval }>;
+
+function reconcileQuoteApprovals(data: Database, corrections: ApprovalCorrections): Database {
+  if (!corrections.size) return data;
+  let changed = false;
+  const quotes = data.quotes.map((quote) => {
+    const correction = corrections.get(quote.id);
+    const approval = quote.approval;
+    if (!correction || !approval) return quote;
+    const { provisional, confirmed } = correction;
+    if (approval.approverUserId !== provisional.approverUserId ||
+      approval.at !== provisional.at || approval.approverName !== provisional.approverName)
+      return quote;
+    changed = true;
+    return { ...quote, approval: { ...approval, at: confirmed.at, approverName: confirmed.approverName } };
+  });
+  return changed ? { ...data, quotes } : data;
 }
 
 export function errorMessage(error: unknown): string {
@@ -135,11 +162,13 @@ export function useDatabase() {
   const loadSequence = useRef(0);
   const syncBlocked = useRef(false);
   const saveEpoch = useRef(0);
+  const approvalCorrections = useRef<ApprovalCorrections>(new Map());
 
-  const loadCompany = useCallback(async (userId: string) => {
+  const loadCompany = useCallback(async (userId: string, { bypassCache = false } = {}) => {
     if (!supabase) throw new Error("O cliente Supabase não está configurado.");
     if (activeUserId.current !== userId) return false;
     const loadId = ++loadSequence.current;
+    approvalCorrections.current.clear();
     cloudReady.current = false;
     companyId.current = null;
     revision.current = null;
@@ -177,7 +206,7 @@ export function useDatabase() {
       throw new Error("Nível sem acesso ao painel. Solicite ao Master o ajuste do seu usuário.");
     companyId.current = membership.data.company_id;
     setCompanyScope(membership.data.company_id);
-    const cache = readCompanyCache(userId);
+    const cache = bypassCache ? null : readCompanyCache(userId);
     if (cache && cache.companyId === membership.data.company_id) {
       current.current = cache.data;
       setCloudSyncState("loading");
@@ -264,6 +293,7 @@ export function useDatabase() {
       activeUserId.current = nextUser?.id ?? null;
       loadSequence.current += 1;
       saveEpoch.current += 1;
+      approvalCorrections.current.clear();
       syncBlocked.current = false;
       setUser(nextUser);
       setRole(null);
@@ -408,14 +438,18 @@ export function useDatabase() {
     if (syncBlocked.current)
       throw new Error("Sincronização pausada. Recarregue os dados antes de editar.");
 
-    const payload = validated;
+    const approvedIds = new Set(previous.quotes.filter((quote) => quote.status === "Aprovado").map((quote) => quote.id));
+    const newApprovals = validated.quotes.flatMap((quote) =>
+      quote.status === "Aprovado" && quote.approval && !approvedIds.has(quote.id)
+        ? [{ id: quote.id, provisional: quote.approval }]
+        : []);
     const queuedUserId = activeUserId.current;
     const queuedCompanyId = companyId.current;
     const queuedSaveSequence = ++cloudSaveSequence.current;
     const queuedEpoch = saveEpoch.current;
-    current.current = payload;
+    current.current = validated;
     setCloudSyncState("saving");
-    setState({ data: payload, error: "", loading: false });
+    setState({ data: validated, error: "", loading: false });
     const save = saveQueue.current
       .then(async () => {
         if (syncBlocked.current || saveEpoch.current !== queuedEpoch)
@@ -427,6 +461,7 @@ export function useDatabase() {
           throw new Error("A sessão mudou antes de salvar as alterações.");
         if (!supabase || revision.current === null)
           throw new Error("Sessão expirada antes de salvar as alterações.");
+        const payload = reconcileQuoteApprovals(validated, approvalCorrections.current);
         const saved = await supabase.rpc("save_company_data", {
           p_payload: payload,
           p_expected_revision: revision.current,
@@ -434,11 +469,36 @@ export function useDatabase() {
         if (saveEpoch.current !== queuedEpoch || activeUserId.current !== queuedUserId)
           throw new Error("A sessão mudou antes da confirmação da gravação.");
         if (saved.error) throw saved.error;
-        revision.current = Number(saved.data);
+        const savedRevision = Number(saved.data);
+        if (newApprovals.length) {
+          // The approval trigger sets the official timestamp and approver name in the saved revision.
+          const result = await supabase.from("company_data")
+            .select("revision, quotes:payload->quotes").eq("company_id", queuedCompanyId).single();
+          if (saveEpoch.current !== queuedEpoch || activeUserId.current !== queuedUserId)
+            throw new Error("A sessão mudou antes da confirmação da aprovação.");
+          if (result.error) throw result.error;
+          if (Number(result.data.revision) !== savedRevision)
+            throw new Error("Os dados mudaram em outra sessão antes da confirmação da aprovação.");
+          const quotes = databaseSchema.shape.quotes.parse(result.data.quotes);
+          const confirmedApprovals = new Map(quotes.map((quote) => [quote.id, quote.approval]));
+          for (const { id, provisional } of newApprovals) {
+            const confirmed = confirmedApprovals.get(id);
+            if (!confirmed || confirmed.approverUserId !== provisional.approverUserId)
+              throw new Error("O servidor não confirmou a aprovação do orçamento.");
+            if (confirmed.at !== provisional.at || confirmed.approverName !== provisional.approverName)
+              approvalCorrections.current.set(id, { provisional, confirmed });
+          }
+          if (current.current) {
+            const latest = reconcileQuoteApprovals(current.current, approvalCorrections.current);
+            current.current = latest;
+            setState({ data: latest, error: "", loading: false });
+          }
+        }
+        revision.current = savedRevision;
         if (queuedUserId && queuedCompanyId)
-          writeCompanyCache(queuedUserId, queuedCompanyId, revision.current, payload);
+          writeCompanyCache(queuedUserId, queuedCompanyId, savedRevision, reconcileQuoteApprovals(payload, approvalCorrections.current));
         setCloudSaveVersion(queuedSaveSequence);
-        setCloudSyncState("synced");
+        if (queuedSaveSequence === cloudSaveSequence.current) setCloudSyncState("synced");
       });
     const confirmed = save.catch(async (error: unknown) => {
       if (saveEpoch.current !== queuedEpoch || activeUserId.current !== queuedUserId)
@@ -451,7 +511,7 @@ export function useDatabase() {
       setCloudError(`${saveError}\nRecuperando a última versão salva.`);
       if (user) {
         try {
-          const loaded = await loadCompany(user.id);
+          const loaded = await loadCompany(user.id, { bypassCache: true });
           if (loaded && saveEpoch.current === recoveryEpoch) {
             syncBlocked.current = false;
             setCloudError(`${saveError}\nA última versão salva foi recuperada. Confira os dados antes de tentar novamente: alterações que não chegaram ao servidor foram descartadas.`);

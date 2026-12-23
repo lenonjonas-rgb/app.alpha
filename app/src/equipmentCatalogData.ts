@@ -1,5 +1,6 @@
-import { equipmentBrandSchema, equipmentModelSchema, generateEquipmentCode, getOrderDetails, makeId, validateDatabase } from "./domain";
+import { equipmentBrandSchema, equipmentModelSchema, generateEquipmentCode, getOrderDetails, localDay, makeId, validateDatabase } from "./domain";
 import type { Database, EquipmentBrand, EquipmentModel, EquipmentSelection } from "./domain";
+import { maintenanceContractLifecycle } from "./maintenanceContracts";
 import { z } from "zod";
 
 export function saveEquipmentBrand(data: Database, input: EquipmentBrand): Database {
@@ -112,4 +113,17 @@ export function clientEquipmentHistory(data: Database, clientId: string, equipme
   return data.orders.filter((order) => order.clientId === clientId &&
     (order.equipmentId === equipmentId || getOrderDetails(order).equipmentIds.includes(equipmentId)))
     .toSorted((a, b) => `${b.date}T${b.time}`.localeCompare(`${a.date}T${a.time}`));
+}
+
+export function unlinkClientEquipment(data: Database, clientId: string, equipmentId: string): Database {
+  const unit = data.equipment.find((item) => item.id === equipmentId && item.clientId === clientId && !item.unlinked);
+  if (!unit) throw new Error("Equipamento não está vinculado a este cliente.");
+  const today = localDay();
+  const contract = data.maintenanceContracts.find((item) => item.clientId === clientId &&
+    item.equipmentIds.includes(unit.id) && item.endsOn >= today && maintenanceContractLifecycle(item) !== "Cancelado");
+  if (contract) throw new Error(`O equipamento ainda está coberto pelo contrato ${contract.name}. Revise o contrato antes de desvincular.`);
+  return validateDatabase({
+    ...data,
+    equipment: data.equipment.map((item) => item.id === unit.id ? { ...item, unlinked: true } : item),
+  });
 }

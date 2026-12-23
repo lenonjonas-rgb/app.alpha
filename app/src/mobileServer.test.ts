@@ -2,12 +2,12 @@
 import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { changeOrderStatus, changeQuoteStatus, convertQuoteToSalesOrder, countStock, demoDatabase, getOrderDetails, instantiateQuestionnaire,
+import { changeOrderStatus, changeQuoteStatus, convertQuote, convertQuoteToSalesOrder, countStock, demoDatabase, getOrderDetails, instantiateQuestionnaire,
   availablePurchaseReturnItems, createStockLocation, localDay, reversibleConsumptionItems,
   reverseOrderConsumption, returnPurchaseStock, stockAvailable, stockLocationBalance, transferStock, validateDatabase } from "./domain";
 import { saveQuestionnaire } from "./questionnaires";
 import { questionnaireDisplaySchema } from "./questionnaireSchema";
-import { linkClientEquipment, saveEquipmentBrand, saveEquipmentModel, selectEquipmentModel } from "./equipmentCatalogData";
+import { linkClientEquipment, saveEquipmentBrand, saveEquipmentModel, selectEquipmentModel, unlinkClientEquipment } from "./equipmentCatalogData";
 import { mobileSnapshotSchema, technicianAgendaOrders } from "./mobile";
 import { distanceMeters } from "./serviceDistance";
 import { saveFinanceInstallments } from "./financeInstallments";
@@ -489,8 +489,8 @@ describe("RPC Android e isolamento de dados", () => {
       full = saveEquipmentModel(full, { id: "model", brandId: "brand", name: "Esteira X", line: "Cardio", category: "Esteiras", notes: "", archived: false });
       full = linkClientEquipment(full, full.orders[0].clientId, [{ modelId: "model", quantity: 2 }]);
       const assignedUnits = full.equipment.slice(-2);
-      full = linkClientEquipment(full, full.clients[1].id, [{ modelId: "model", quantity: 1 }]);
-      const otherUnit = full.equipment.at(-1)!;
+      full = linkClientEquipment(full, full.clients[1].id, [{ modelId: "model", quantity: 10 }]);
+      const otherUnits = full.equipment.slice(-10);
       const modelSelection = selectEquipmentModel(full, "model");
       full.equipment[0].model = modelSelection;
       full.quotes[0].equipmentModels = [modelSelection];
@@ -502,8 +502,12 @@ describe("RPC Android e isolamento de dados", () => {
         equipmentModels: [{ ...modelSelection, quantity: 2, purpose: "Montagem" }],
         equipmentIds: assignedUnits.map((item) => item.id),
       };
+      full = unlinkClientEquipment(full, full.orders[0].clientId, assignedUnits[0].id);
       full = saveQuestionnaire(full, { ...model, title: "Inspeção atualizada", questions: [...model.questions, { ...model.questions[0], id: "new-q", label: "Novo teste" }] });
       await db.query("select public.save_company_data($1,$2)", [JSON.stringify(full), old.revision]);
+      const reloaded = await db.query<{ payload: unknown }>("select payload from public.company_data where company_id=$1", [company]);
+      const persisted = validateDatabase(reloaded.rows[0].payload);
+      expect(persisted.equipment.filter((item) => item.clientId === full.clients[1].id && item.model?.modelId === "model")).toEqual(otherUnits);
       await identity(tech);
       const current = await snapshot();
       const details = getOrderDetails(current.payload.orders[0]);
@@ -516,8 +520,8 @@ describe("RPC Android e isolamento de dados", () => {
       expect(current.payload.equipmentModels).toEqual([]);
       expect(current.payload.equipment[0].model).toMatchObject({ modelId: "model", brand: "Marca teste" });
       expect(current.payload.equipment.filter((item) => assignedUnits.some((unit) => unit.id === item.id))).toHaveLength(2);
-      expect(current.payload.equipment.find((item) => item.id === assignedUnits[0].id)).toMatchObject({ assetCode: assignedUnits[0].assetCode, model: { line: "Cardio" } });
-      expect(current.payload.equipment.some((item) => item.id === otherUnit.id)).toBe(false);
+      expect(current.payload.equipment.find((item) => item.id === assignedUnits[0].id)).toMatchObject({ unlinked: true, assetCode: assignedUnits[0].assetCode, model: { line: "Cardio" } });
+      expect(current.payload.equipment.some((item) => otherUnits.some((unit) => unit.id === item.id))).toBe(false);
       await expect(mutate("report", {}, old.revision)).rejects.toThrow("Sincronize");
       await mutate("report", {
         report: details.report, distanceKm: details.distanceKm, attachments: details.attachments,
@@ -1322,13 +1326,15 @@ describe("RPC Android e isolamento de dados", () => {
   });
   it("grava aprovação auditável, rejeita ator falso e congela os termos no banco", async () => {
     const quoteOwner = "00000000-0000-4000-8000-000000000005";
+    const quoteTech = "00000000-0000-4000-8000-000000000006";
     const quoteCompany = "10000000-0000-4000-8000-000000000005";
     await db.exec("reset role");
-    await db.query("insert into auth.users values ($1,'quote-owner@example.test')", [quoteOwner]);
+    await db.query("insert into auth.users values ($1,'quote-owner@example.test'),($2,'quote-tech@example.test')", [quoteOwner, quoteTech]);
     await db.query("insert into public.companies(id,name,created_by) values ($1,'Aprovação de orçamento',$2)",
       [quoteCompany, quoteOwner]);
-    await db.query("insert into public.company_memberships(user_id,company_id,role,display_name) values ($1,$2,'owner','Responsável de teste')",
-      [quoteOwner, quoteCompany]);
+    await db.query(`insert into public.company_memberships(user_id,company_id,role,display_name)
+      values ($1,$2,'owner','Responsável de teste'),($3,$2,'technician','Técnico de teste')`,
+      [quoteOwner, quoteCompany, quoteTech]);
 
     const initial = demoDatabase();
     initial.quotes = initial.quotes.map((quote) => {
@@ -1360,6 +1366,10 @@ describe("RPC Android e isolamento de dados", () => {
     });
     expect(stored.quotes[0].approval!.at).not.toBe(approved.quotes[0].approval!.at);
 
+    const prematureOrder = convertQuote(approved, approved.quotes[0].id);
+    await expect(db.query("select public.save_company_data($1::jsonb,1)", [JSON.stringify(prematureOrder)]))
+      .rejects.toThrow("imutáveis");
+
     const altered = structuredClone(stored);
     altered.quotes[0].discount += 1;
     await expect(db.query("select public.save_company_data($1::jsonb,1)", [JSON.stringify(altered)]))
@@ -1370,5 +1380,14 @@ describe("RPC Android e isolamento de dados", () => {
     const linked = await db.query<{ payload: typeof approved }>(
       "select payload from public.company_data where company_id=$1", [quoteCompany]);
     expect(linked.rows[0].payload.quotes[0].salesOrderId).toBe(withSalesOrder.salesOrders.at(-1)!.id);
+
+    const withOrder = convertQuote(linked.rows[0].payload, approved.quotes[0].id);
+    const order = withOrder.orders.at(-1)!;
+    order.technicianUserId = quoteTech;
+    await db.query("select public.save_company_data($1::jsonb,2)", [JSON.stringify(withOrder)]);
+    await identity(quoteTech);
+    const mobile = await snapshot();
+    expect(mobile.payload.orders).toEqual([expect.objectContaining({ id: order.id, technicianUserId: quoteTech })]);
+    expect(mobile.payload.quotes[0]).toMatchObject({ orderId: order.id, approval: stored.quotes[0].approval });
   });
 });

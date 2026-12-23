@@ -2,14 +2,14 @@ import { useState } from "react";
 import { Modal } from "./components";
 import { displayDate, getOrderDetails } from "./domain";
 import type { Client, Database } from "./domain";
-import { clientEquipmentHistory, linkClientEquipment } from "./equipmentCatalogData";
+import { clientEquipmentHistory, linkClientEquipment, unlinkClientEquipment } from "./equipmentCatalogData";
 import { questionAnswerText } from "./questionnaireAnswers";
 import { errorMessage } from "./useDatabase";
 
 export function ClientEquipment({ client, data, commit, onClose, onEdit, onEditUnit, onCreateTask, onOpenOrder }: {
   client: Client;
   data: Database;
-  commit: (update: (current: Database) => Database) => void;
+  commit: (update: (current: Database) => Database) => void | Promise<void>;
   onClose: () => void;
   onEdit: () => void;
   onEditUnit?: (equipmentId: string) => void;
@@ -23,12 +23,21 @@ export function ClientEquipment({ client, data, commit, onClose, onEdit, onEditU
   const [historyId, setHistoryId] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const units = data.equipment.filter((item) => item.clientId === client.id);
+  const [saving, setSaving] = useState(false);
+  const [showUnlinked, setShowUnlinked] = useState(false);
+  const units = data.equipment.filter((item) => item.clientId === client.id && !item.unlinked);
+  const unlinked = data.equipment.filter((item) => item.clientId === client.id && item.unlinked);
   const models = data.equipmentModels.filter((model) => model.brandId === brandId && !model.archived &&
     data.equipmentBrands.some((brand) => brand.id === brandId && !brand.archived));
   const lines = [...new Set(models.map((model) => model.line ?? ""))].sort();
-  const equipment = units.find((item) => item.id === historyId);
+  const equipment = [...units, ...unlinked].find((item) => item.id === historyId);
   const history = equipment ? clientEquipmentHistory(data, client.id, equipment.id) : [];
+  async function save(update: (current: Database) => Database, message: string) {
+    setError(""); setNotice(""); setSaving(true);
+    try { await commit(update); setNotice(message); return true; }
+    catch (cause) { setError(errorMessage(cause)); return false; }
+    finally { setSaving(false); }
+  }
   return <Modal title={`Cadastro do cliente · ${client.name}`} onClose={onClose} wide>
     <div className="modal-body client-equipment">
       <section>
@@ -39,21 +48,21 @@ export function ClientEquipment({ client, data, commit, onClose, onEdit, onEditU
       </section>
       <div className="row-actions">
         <button className="button secondary" onClick={onEdit}>Editar dados do cliente</button>
-        <button className="button primary" disabled={!client.active} onClick={() => { setLinking(!linking); setError(""); setNotice(""); }}>Vincular equipamento</button>
+        <button className="button primary" disabled={!client.active || saving} onClick={() => { setLinking(!linking); setError(""); setNotice(""); }}>Vincular equipamento</button>
       </div>
       {error && <p role="alert" className="error-message">{error}</p>}
       {notice && <p role="status">{notice}</p>}
-      {linking && <form className="equipment-link-form" onSubmit={(event) => {
+      {linking && <form className="equipment-link-form" onSubmit={async (event) => {
         event.preventDefault();
-        setError(""); setNotice("");
-        try {
-          const selections = Object.entries(quantities).map(([modelId, quantity]) => ({ modelId, quantity }));
-          if (!selections.length) throw new Error("Selecione pelo menos um equipamento e informe a quantidade.");
-          commit((current) => linkClientEquipment(current, client.id, selections));
-          setNotice(`${selections.reduce((sum, item) => sum + item.quantity, 0)} equipamento(s) vinculado(s), cada um com um código único.`);
+        if (saving) return;
+        const selections = Object.entries(quantities).map(([modelId, quantity]) => ({ modelId, quantity }));
+        if (!selections.length) { setNotice(""); setError("Selecione pelo menos um equipamento e informe a quantidade."); return; }
+        if (await save((current) => linkClientEquipment(current, client.id, selections),
+          `${selections.reduce((sum, item) => sum + item.quantity, 0)} equipamento(s) vinculado(s), cada um com um código único.`)) {
           setQuantities({}); setLinking(false);
-        } catch (cause) { setError(errorMessage(cause)); }
+        }
       }}>
+        <fieldset className="equipment-link-fields" disabled={saving}>
         <h3>Vincular equipamentos do catálogo</h3>
         <p>Escolha marca e linha, selecione os modelos e informe as quantidades. Cada unidade aparecerá separadamente na lista. O mesmo modelo pode ser utilizado em vários clientes.</p>
         <div className="form-grid">
@@ -87,21 +96,30 @@ export function ClientEquipment({ client, data, commit, onClose, onEdit, onEditU
         {!models.length && <p>Cadastre modelos ativos desta marca em Equipamentos.</p>}
         <div className="row-actions">
           <button type="button" className="button secondary" onClick={() => setLinking(false)}>Cancelar vínculo</button>
-          <button className="button primary">Confirmar vínculo</button>
+          <button className="button primary">{saving ? "Salvando…" : "Confirmar vínculo"}</button>
         </div>
+        </fieldset>
       </form>}
       <section>
         <h3>Equipamentos vinculados · {units.length} unidade(s)</h3>
         <p>O código identifica a unidade no cliente. Vincule a unidade à tarefa para registrar o atendimento no histórico correto.</p>
+        {!!unlinked.length && <label className="checkbox-field"><input type="checkbox" checked={showUnlinked}
+          onChange={(event) => setShowUnlinked(event.target.checked)} /> Mostrar desvinculados</label>}
         <div className="table-scroll"><table>
           <thead><tr><th>Código / identificação</th><th>Marca</th><th>Linha</th><th>Equipamento</th><th>Ações</th></tr></thead>
-          <tbody>{units.map((unit) => <tr key={unit.id}>
+          <tbody>{(showUnlinked ? [...units, ...unlinked] : units).map((unit) => <tr key={unit.id}>
             <td className="equipment-code">{unit.assetCode ?? unit.serial}</td>
-            <td>{unit.model?.brand || "Não informada"}</td><td>{unit.model?.line || "Sem linha"}</td><td>{unit.name}</td>
+            <td>{unit.model?.brand || "Não informada"}</td><td>{unit.model?.line || "Sem linha"}</td><td>{unit.name}{unit.unlinked && " · Desvinculado"}</td>
             <td><div className="row-actions">
               <button className="text-button" aria-label={`Histórico de ${unit.assetCode ?? unit.serial}`} onClick={() => setHistoryId(unit.id)}>Histórico</button>
-              {onEditUnit && <button className="text-button" aria-label={`Editar ${unit.assetCode ?? unit.serial}`} onClick={() => onEditUnit(unit.id)}>Editar</button>}
-              <button className="text-button" aria-label={`Criar tarefa para ${unit.assetCode ?? unit.serial}`} onClick={() => onCreateTask(unit.id)} disabled={!client.active}>Criar tarefa</button>
+              {!unit.unlinked && <>
+                {onEditUnit && <button className="text-button" aria-label={`Editar ${unit.assetCode ?? unit.serial}`} onClick={() => onEditUnit(unit.id)}>Editar</button>}
+                <button className="text-button" aria-label={`Criar tarefa para ${unit.assetCode ?? unit.serial}`} onClick={() => onCreateTask(unit.id)} disabled={!client.active}>Criar tarefa</button>
+                <button className="text-button" aria-label={`Desvincular ${unit.assetCode ?? unit.serial}`} disabled={saving} onClick={() => {
+                  if (window.confirm(`Desvincular ${unit.name} (${unit.assetCode ?? unit.serial}) deste cliente? O histórico será mantido.`))
+                    void save((current) => unlinkClientEquipment(current, client.id, unit.id), "Equipamento desvinculado. O histórico foi mantido.");
+                }}>Desvincular</button>
+              </>}
             </div></td>
           </tr>)}</tbody>
         </table></div>

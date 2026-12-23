@@ -527,12 +527,13 @@ export function EditorModal({
       ? saved.filter((selection) => data.equipment.some((item) => item.id === selection.equipmentId && item.clientId === clientId))
       : fallback;
   });
-  const clientEquipment = data.equipment.filter((item) => item.clientId === clientId);
+  const previousEquipmentIds = order ? [order.equipmentId, ...getOrderDetails(order).equipmentIds].filter(Boolean) : [];
+  const clientEquipment = data.equipment.filter((item) => item.clientId === clientId &&
+    (!item.unlinked || previousEquipmentIds.includes(item.id)));
   const contractOptions = editor.kind === "order" ? data.maintenanceContracts.filter((item) =>
     item.clientId === clientId && maintenanceContractLifecycle(item) === "Ativo" &&
     item.startsOn <= orderDate && item.endsOn >= orderDate) : [];
   const equipmentQuestionnaires = data.questionnaires.filter((item) => !item.archived && item.display.equipment);
-  const previousEquipmentIds = order ? [order.equipmentId, ...getOrderDetails(order).equipmentIds].filter(Boolean) : [];
   function equipmentSelection(equipmentId: string): OrderEquipmentSelection {
     return { equipmentId, questionnaireId: previousEquipmentIds.includes(equipmentId) ? "" : equipmentDefaultQuestionnaire(data, equipmentId, orderType) };
   }

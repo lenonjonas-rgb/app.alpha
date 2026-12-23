@@ -1391,7 +1391,7 @@ export function OrderWorkspace({
               </h2>
               <div className="equipment-choices">
                 {data.equipment
-                  .filter((item) => item.clientId === order.clientId)
+                  .filter((item) => item.clientId === order.clientId && (!item.unlinked || linkedEquipment.includes(item.id)))
                   .map((item) => (
                     <label key={item.id}>
                       <input
@@ -1426,7 +1426,7 @@ export function OrderWorkspace({
                   ))}
               </div>
               {!data.equipment.some(
-                (item) => item.clientId === order.clientId,
+                (item) => item.clientId === order.clientId && (!item.unlinked || linkedEquipment.includes(item.id)),
               ) && (
                 <Empty title="Este cliente não possui equipamentos cadastrados" />
               )}

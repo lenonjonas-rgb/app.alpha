@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { demoDatabase, getOrderDetails, validateDatabase } from "./domain";
-import { clientEquipmentHistory, generateEquipmentCode, linkClientEquipment, saveEquipmentBrand, saveEquipmentModel, selectEquipmentModel } from "./equipmentCatalogData";
+import { clientEquipmentHistory, generateEquipmentCode, linkClientEquipment, saveEquipmentBrand, saveEquipmentModel, selectEquipmentModel, unlinkClientEquipment } from "./equipmentCatalogData";
+import { clientMaintenanceEquipment } from "./maintenanceContracts";
+import { orderEquipmentQuestionnaires } from "./questionnaires";
 
 function fixture() {
   let data = saveEquipmentBrand(demoDatabase(), { id: "konnen", name: "Konnen", archived: false });
@@ -91,6 +93,19 @@ describe("linhas e equipamentos dos clientes", () => {
 });
 
 describe("histórico por unidade do cliente", () => {
+  it("desvincula a unidade sem apagar a OS e impede seu uso em uma nova OS", () => {
+    const data = fixture();
+    const order = data.orders[0];
+    const { clientId, equipmentId } = order;
+    expect(() => unlinkClientEquipment(data, data.clients[1].id, equipmentId)).toThrow("não está vinculado");
+    const updated = unlinkClientEquipment(data, clientId, equipmentId);
+    expect(clientEquipmentHistory(updated, clientId, equipmentId)).toContainEqual(order);
+    expect(clientMaintenanceEquipment(updated, clientId).map((item) => item.id)).not.toContain(equipmentId);
+    const selection = [{ equipmentId, questionnaireId: "" }];
+    expect(() => orderEquipmentQuestionnaires(updated, clientId, selection, [])).toThrow("desvinculado");
+    expect(orderEquipmentQuestionnaires(updated, clientId, selection, [], [equipmentId]).equipmentId).toBe(equipmentId);
+  });
+
   it("mostra tarefas principais e associadas, incluindo arquivadas, sem misturar unidades do mesmo modelo", () => {
     const base = fixture();
     const data = linkClientEquipment(base, base.clients[0].id, [{ modelId: "e8", quantity: 2 }]);

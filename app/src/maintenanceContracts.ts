@@ -27,7 +27,7 @@ export function saveMaintenanceEquipmentType(data: Database, input: MaintenanceE
 }
 
 export function clientMaintenanceEquipment(data: Database, clientId: string) {
-  return data.equipment.filter((equipment) => equipment.clientId === clientId);
+  return data.equipment.filter((equipment) => equipment.clientId === clientId && !equipment.unlinked);
 }
 
 function intervalMonths(contract: MaintenanceContract) {
@@ -106,8 +106,9 @@ export function saveMaintenanceContract(data: Database, input: MaintenanceContra
     throw new Error("Contrato já cadastrado ou com histórico inicial inválido.");
   const client = data.clients.find((item) => item.id === contract.clientId && item.active);
   if (!client) throw new Error("Selecione um cliente ativo para o contrato.");
+  const linkedEquipmentIds = new Set(clientMaintenanceEquipment(data, client.id).map((item) => item.id));
   if (new Set(contract.equipmentIds).size !== contract.equipmentIds.length ||
-    contract.equipmentIds.some((id) => !data.equipment.some((item) => item.id === id && item.clientId === client.id)))
+    contract.equipmentIds.some((id) => !linkedEquipmentIds.has(id)))
     throw new Error("Selecione somente unidades/equipamentos vinculados ao cliente.");
   if (contract.equipmentTypeIds.some((id) => !data.maintenanceEquipmentTypes.some((item) => item.id === id && item.active)))
     throw new Error("Selecione somente tipos de equipamento ativos.");
