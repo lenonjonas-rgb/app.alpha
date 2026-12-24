@@ -1,4 +1,4 @@
-import { getOrderDetails, localDay, makeId, orderValues, salesOrderLineTotal, validateDatabase } from "./domain";
+import { getOrderDetails, localDay, makeId, orderBillingDetails, orderValues, salesOrderLineTotal, validateDatabase } from "./domain";
 import type { Database, OrderDetails } from "./domain";
 import { bankAccountSchema, billingKinds, financeEntrySchema, financeSettlementSchema } from "./financeSchema";
 import type { BankAccount, BillingKind, BillingTerms, FinanceEntry, Invoice } from "./financeSchema";
@@ -142,7 +142,7 @@ export function reverseSalesOrderBilling(data: Database, orderId: string) {
 export function pendingBillingValues(data: Database, order: Database["orders"][number]) {
   const invoices = activeInvoices(data, order.id);
   const allocation = invoices.flatMap((invoice) => invoice.orders).find((item) => item.orderId === order.id)?.allocation
-    ?? splitBillingValues(getOrderDetails(order));
+    ?? splitBillingValues(orderBillingDetails(data, order));
   const billed = (kind: BillingKind) => invoices.some((invoice) => invoice.kind === kind || invoice.kind === "Legado");
   return { products: billed("Produtos") ? 0 : allocation.products, services: billed("Serviços") ? 0 : allocation.services };
 }
@@ -229,7 +229,7 @@ export function previewBilling(data: Database, ids: string[]) {
   const client = data.clients.find((item) => item.id === orders[0].clientId);
   if (!client) throw new Error("Cliente indisponível.");
   const snapshots = orders.map((order) => {
-    const allocation = splitBillingValues(getOrderDetails(order));
+    const allocation = splitBillingValues(orderBillingDetails(data, order));
     const invoices = activeInvoices(data, order.id);
     const previous = invoices.flatMap((invoice) => invoice.orders).find((item) => item.orderId === order.id)?.allocation;
     if (previous && (previous.products !== allocation.products || previous.services !== allocation.services))
@@ -241,7 +241,7 @@ export function previewBilling(data: Database, ids: string[]) {
       .map(({ order, allocation }) => {
         const amount = kind === "Produtos" ? allocation.products : allocation.services;
         return { orderId: order.id, code: order.code, title: order.title, allocation, amount,
-          items: billingItemSnapshots(getOrderDetails(order), kind, amount) };
+          items: billingItemSnapshots(orderBillingDetails(data, order), kind, amount) };
       }).filter((item) => item.amount > 0);
     return { kind, clientId: client.id, clientName: client.name, orders: items, amount: items.reduce((sum, item) => sum + item.amount, 0) };
   }).filter((item) => item.amount > 0);

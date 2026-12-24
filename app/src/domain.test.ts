@@ -42,7 +42,7 @@ import {
   otherExpenseServiceId,
   withOtherExpenseService,
 } from "./domain";
-import { billSalesOrder, pendingBillingOrders, previewSalesOrderBilling, reverseSalesOrderBilling, salesOrderInvoices, saveBankAccount } from "./finance";
+import { billSalesOrder, pendingBillingOrders, previewBilling, previewSalesOrderBilling, reverseSalesOrderBilling, salesOrderInvoices, saveBankAccount } from "./finance";
 
 describe("dados locais", () => {
   it("valida a base de demonstracao", () =>
@@ -684,19 +684,21 @@ describe("orcamentos e OS", () => {
     const withSalesOrder = convertQuoteToSalesOrder(converted, data.quotes[0].id);
     expect(getOrderDetails(withSalesOrder.orders.at(-1)!)).toMatchObject({ items: [], discount: 0 });
   });
-  it("copia os itens do orçamento para uma OS antiga gerada sem valores", () => {
+  it("fatura OS antigas sem itens pelo orçamento aprovado vinculado e copia valores ao vincular", () => {
     const data = demoDatabase();
     data.quotes[0] = { ...data.quotes[0], status: "Aprovado", items: data.quotes[0].items.filter((item) => item.kind === "servico") };
     const converted = convertQuote(data, data.quotes[0].id);
     const id = converted.orders.at(-1)!.id;
     const legacy = { ...converted, orders: converted.orders.map((item) => item.id === id
       ? { ...item, status: "Finalizada" as const, details: { ...getOrderDetails(item), items: [] } } : item) };
-    expect(pendingBillingOrders(legacy).map((item) => item.id)).not.toContain(id);
-    expect(quoteItemsMissingOnOrder(legacy, id, data.quotes[0].id)).toBe(true);
-    const fixed = copyQuoteItemsToOrder(legacy, id, data.quotes[0].id);
-    expect(pendingBillingOrders(fixed).map((item) => item.id)).toContain(id);
-    expect(quoteItemsMissingOnOrder(fixed, id, data.quotes[0].id)).toBe(false);
-    expect(() => copyQuoteItemsToOrder(fixed, id, data.quotes[0].id)).toThrow("Só é possível");
+    expect(pendingBillingOrders(legacy).map((item) => item.id)).toContain(id);
+    expect(previewBilling(legacy, [id])[0]).toMatchObject({ kind: "Serviços", amount: total(data.quotes[0]) });
+    const unlinked = { ...legacy, quotes: legacy.quotes.map((item) => ({ ...item, orderId: "" })) };
+    expect(pendingBillingOrders(unlinked).map((item) => item.id)).not.toContain(id);
+    const relinked = associateQuote(unlinked, id, data.quotes[0].id);
+    expect(getOrderDetails(relinked.orders.find((item) => item.id === id)!).items).toHaveLength(1);
+    expect(quoteItemsMissingOnOrder(relinked, id, data.quotes[0].id)).toBe(false);
+    expect(() => copyQuoteItemsToOrder(relinked, id, data.quotes[0].id)).toThrow("Só é possível");
   });
   it("registra autor, data e snapshot imutavel ao aprovar orcamento", () => {
     const data = demoDatabase();

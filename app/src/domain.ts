@@ -1137,7 +1137,7 @@ export function associateQuote(
     throw new Error("Selecione um orcamento do mesmo cliente.");
   if (quote.orderId && quote.orderId !== orderId)
     throw new Error("Este orcamento ja esta associado a outra OS.");
-  return validateDatabase({
+  const linked = validateDatabase({
     ...data,
     quotes: data.quotes.map((item) =>
       item.id === quoteId ? { ...item, orderId } : item,
@@ -1158,6 +1158,9 @@ export function associateQuote(
         : item,
     ),
   });
+  // Orçamento aprovado vinculado a uma OS sem itens já leva seus valores para o faturamento.
+  const stocked = quote.items.some((item) => item.kind === "produto") && order.status !== "Aberta";
+  return !stocked && quoteItemsMissingOnOrder(linked, orderId, quoteId) ? copyQuoteItemsToOrder(linked, orderId, quoteId) : linked;
 }
 export function assertSingleEquipmentQuestionnaire(checklists: Checklist[]): void {
   const equipmentIds = checklists.map((item) => item.equipmentId).filter(Boolean);
@@ -2349,6 +2352,15 @@ export function nextCode(
 
 function quoteOrderValues(quote: Quote) {
   return { items: quote.items.map((item) => ({ ...item, discount: 0 })), discount: quote.discount, discountMode: "R$" as const };
+}
+/** Detalhes usados no faturamento: OS sem itens (ex.: geradas antes da cópia de valores) faturam os orçamentos aprovados vinculados. */
+export function orderBillingDetails(data: Database, order: Order): OrderDetails {
+  const details = getOrderDetails(order);
+  if (details.items.length || details.costs.length) return details;
+  const quotes = data.quotes.filter((quote) => quote.orderId === order.id && quote.status === "Aprovado" && !quote.salesOrderId);
+  if (!quotes.length) return details;
+  return { ...details, items: quotes.flatMap((quote) => quoteOrderValues(quote).items),
+    discount: quotes.reduce((sum, quote) => sum + quote.discount, 0), discountMode: "R$" };
 }
 /** Orçamento vinculado à OS cujos itens ainda não estão nela (OS geradas antes de copiar os valores). */
 export function quoteItemsMissingOnOrder(data: Database, orderId: string, quoteId: string) {
