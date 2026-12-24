@@ -29,6 +29,8 @@ import {
   allowedActivities,
   appendActivity,
   associateQuote,
+  copyQuoteItemsToOrder,
+  quoteItemsMissingOnOrder,
   currency,
   displayDate,
   getOrderDetails,
@@ -843,6 +845,24 @@ export function OrderWorkspace({
                           <td>{displayDate(quote.expires)}</td>
                           <td>{currency(total(quote))}</td>
                           <td className="document-controls">
+                            {quoteItemsMissingOnOrder(data, order.id, quote.id) && (
+                              <button
+                                className="icon-button"
+                                disabled={editing}
+                                title="Copiar itens e valores do orçamento para a OS"
+                                aria-label={`Copiar itens do ${quote.code} para a OS`}
+                                onClick={() =>
+                                  act(
+                                    (current) => copyQuoteItemsToOrder(current, order.id, quote.id),
+                                    order.status === "Finalizada"
+                                      ? "Itens copiados. A OS já aparece em Financeiro › A faturar."
+                                      : "Itens e valores do orçamento copiados para a OS.",
+                                  )
+                                }
+                              >
+                                <Copy size={16} />
+                              </button>
+                            )}
                             <button
                               className="icon-button"
                               disabled={editing}

@@ -2347,6 +2347,35 @@ export function nextCode(
   return `${prefix}-${String(next).padStart(4, "0")}`;
 }
 
+function quoteOrderValues(quote: Quote) {
+  return { items: quote.items.map((item) => ({ ...item, discount: 0 })), discount: quote.discount, discountMode: "R$" as const };
+}
+/** Orçamento vinculado à OS cujos itens ainda não estão nela (OS geradas antes de copiar os valores). */
+export function quoteItemsMissingOnOrder(data: Database, orderId: string, quoteId: string) {
+  const order = data.orders.find((item) => item.id === orderId);
+  const quote = data.quotes.find((item) => item.id === quoteId);
+  if (!order || !quote || quote.orderId !== order.id || quote.status !== "Aprovado" || quote.salesOrderId) return false;
+  const details = getOrderDetails(order);
+  return !details.items.length && !details.costs.length &&
+    !data.finance.invoices.some((invoice) => !invoice.canceled && invoice.orders.some((item) => item.orderId === order.id));
+}
+export function copyQuoteItemsToOrder(data: Database, orderId: string, quoteId: string): Database {
+  if (!quoteItemsMissingOnOrder(data, orderId, quoteId))
+    throw new Error("Só é possível copiar os itens de um orçamento aprovado, sem pedido de venda, para uma OS sem itens e ainda não faturada.");
+  const order = data.orders.find((item) => item.id === orderId)!;
+  const quote = data.quotes.find((item) => item.id === quoteId)!;
+  if (quote.items.some((item) => item.kind === "produto") && order.status !== "Aberta")
+    throw new Error("O orçamento possui produtos controlados pelo estoque; inclua-os manualmente na OS.");
+  return validateDatabase({
+    ...data,
+    orders: data.orders.map((item) => item.id === orderId ? {
+      ...item,
+      details: { ...getOrderDetails(item), ...quoteOrderValues(quote) },
+      history: [...item.history, { id: makeId(), at: new Date().toISOString(), description: `Itens e valores copiados do ${quote.code}` }],
+    } : item),
+  });
+}
+
 export function convertQuote(data: Database, quoteId: string): Database {
   const quote = data.quotes.find((record) => record.id === quoteId);
   if (!quote) throw new Error("Orcamento nao encontrado.");
@@ -2360,6 +2389,8 @@ export function convertQuote(data: Database, quoteId: string): Database {
     ? data.clients.find((client) => client.id === quote.assemblyClientId) : undefined;
   if (quote.assemblyClientId && quote.assemblyClientId !== quote.clientId && !site)
     throw new Error("Cliente que receberá a montagem não encontrado. Confira o cadastro antes de gerar a OS.");
+  // Sem pedido de venda, a OS carrega os valores do orçamento para entrar em "A faturar" ao ser finalizada.
+  const billed = quote.salesOrderId ? {} : quoteOrderValues(quote);
   const order: Order = {
     id: orderId,
     code: nextCode(data.orders, "OS"),
@@ -2380,6 +2411,7 @@ export function convertQuote(data: Database, quoteId: string): Database {
       equipmentModels: structuredClone(quote.equipmentModels.filter((selection) =>
         !quote.items.some((item) => isAssemblyItemFor(item, selection)))),
       ...(site ? { assemblySite: assemblySiteSnapshot(site) } : {}),
+      ...billed,
     }),
     notes: `${quote.notes}\n\n${quote.items.map((item) => `${item.quantity} x ${item.name}: ${currency(item.price)}`).join("\n")}\nTotal: ${currency(total(quote))}`,
     history: [
@@ -2430,6 +2462,14 @@ export function saveSalesOrderDraft(data: Database, input: SalesOrderDraftInput,
     throw new Error("Somente um orçamento aprovado pode gerar pedido de venda.");
   if (quote?.salesOrderId && quote.salesOrderId !== existing?.id)
     throw new Error("Este orçamento já foi convertido em pedido de venda.");
+  const quoteOrder = quote && !existing && quote.orderId ? data.orders.find((item) => item.id === quote.orderId) : undefined;
+  const movedLines = quoteOrder ? getOrderDetails(quoteOrder).items.filter((line) => quote!.items.some((item) => item.id === line.id)) : [];
+  if (quoteOrder && movedLines.length) {
+    if (data.finance.invoices.some((invoice) => !invoice.canceled && invoice.orders.some((item) => item.orderId === quoteOrder.id)))
+      throw new Error(`Os itens deste orçamento já foram faturados pela ${quoteOrder.code}.`);
+    if (movedLines.some((line) => line.kind === "produto") && quoteOrder.status !== "Aberta")
+      throw new Error(`Remova os produtos do orçamento da ${quoteOrder.code} antes de gerar o pedido de venda.`);
+  }
   if (quote && quote.clientId !== input.clientId)
     throw new Error("O cliente do pedido deve corresponder ao orçamento de origem.");
   const createdAt = existing?.createdAt ?? new Date().toISOString();
@@ -2452,6 +2492,16 @@ export function saveSalesOrderDraft(data: Database, input: SalesOrderDraftInput,
     quotes: quote
       ? data.quotes.map((item) => item.id === quote.id ? { ...item, salesOrderId: candidate.id } : item)
       : data.quotes,
+    // O pedido de venda passa a faturar o orçamento; a OS deixa de carregar os mesmos valores.
+    orders: quoteOrder && movedLines.length ? data.orders.map((item) => {
+      if (item.id !== quoteOrder.id) return item;
+      const details = getOrderDetails(item);
+      const items = details.items.filter((line) => !movedLines.some((moved) => moved.id === line.id));
+      return { ...item,
+        details: { ...details, items, ...((!items.length && !details.costs.length) ||
+          (details.discountMode === "R$" && details.discount === quote!.discount) ? { discount: 0 } : {}) },
+        history: [...item.history, { id: makeId(), at: new Date().toISOString(), description: `Valores do ${quote!.code} passaram ao pedido de venda ${candidate.code}` }] };
+    }) : data.orders,
   });
 }
 
