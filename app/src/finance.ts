@@ -61,6 +61,10 @@ export function salesOrderInvoices(data: Database, orderId: string) {
   return activeInvoices(data, orderId);
 }
 
+export function serviceOrderInvoices(data: Database, orderId: string) {
+  return activeInvoices(data, orderId);
+}
+
 export function previewSalesOrderBilling(data: Database, orderId: string) {
   const order = data.salesOrders.find((item) => item.id === orderId);
   if (!order) throw new Error("Pedido de venda não encontrado.");
@@ -126,8 +130,17 @@ export function billSalesOrder(data: Database, orderId: string, options: Partial
 }
 
 export function reverseSalesOrderBilling(data: Database, orderId: string) {
+  return reverseBilling(data, orderId, "Este pedido não possui contas lançadas.");
+}
+
+/** Estorna as contas da OS; um faturamento agrupado é cancelado inteiro, liberando todas as OS dele. */
+export function reverseOrderBilling(data: Database, orderId: string) {
+  return reverseBilling(data, orderId, "Esta OS não possui contas lançadas.");
+}
+
+function reverseBilling(data: Database, orderId: string, missing: string) {
   const invoices = activeInvoices(data, orderId);
-  if (!invoices.length) throw new Error("Este pedido não possui contas lançadas.");
+  if (!invoices.length) throw new Error(missing);
   let result = data;
   for (const invoice of invoices) {
     const entries = result.finance.entries.filter((item) => item.invoiceId === invoice.id);

@@ -14,11 +14,16 @@ export function CommercialProposalsPanel({ data, commit, onCreate, onOpen, onEdi
 }) {
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("Todos");
+  const [periodFrom, setPeriodFrom] = useState("");
+  const [periodTo, setPeriodTo] = useState("");
   const search = query.trim().toLocaleLowerCase("pt-BR");
+  const digits = search.replace(/\D/g, "");
   const quotes = data.quotes
     .filter((quote) => status === "Todos" || quote.status === status)
+    .filter((quote) => (!periodFrom || quote.date >= periodFrom) && (!periodTo || quote.date <= periodTo))
     .filter((quote) => {
       const client = data.clients.find((item) => item.id === quote.clientId);
+      if (digits.length >= 3 && (client?.document ?? "").replace(/\D/g, "").includes(digits)) return true;
       return [quote.code, client?.name ?? "", client?.document ?? "", client?.email ?? "",
         ...quote.items.map((item) => item.name)]
         .join(" ").toLocaleLowerCase("pt-BR").includes(search);
@@ -37,10 +42,14 @@ export function CommercialProposalsPanel({ data, commit, onCreate, onOpen, onEdi
     <AssemblyImportPanel data={data} commit={commit} mode="quote" onOpenQuote={onOpen} />
     <div className="commercial-proposals-toolbar">
       <label className="search-field"><Search size={16} /><input type="search" aria-label="Buscar propostas comerciais"
-        placeholder="Buscar número, cliente ou item" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+        placeholder="Pesquisar por nome, e-mail, CPF/CNPJ ou n° da proposta" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
       <select aria-label="Filtrar situação da proposta" value={status} onChange={(event) => setStatus(event.target.value)}>
         <option>Todos</option><option>Rascunho</option><option>Enviado</option><option>Aprovado</option><option>Recusado</option>
       </select>
+      <input type="date" aria-label="Propostas a partir de" value={periodFrom} onChange={(event) => setPeriodFrom(event.target.value)} />
+      <input type="date" aria-label="Propostas até" value={periodTo} onChange={(event) => setPeriodTo(event.target.value)} />
+      {(query || status !== "Todos" || periodFrom || periodTo) && <button type="button" className="text-button"
+        onClick={() => { setQuery(""); setStatus("Todos"); setPeriodFrom(""); setPeriodTo(""); }}>Limpar</button>}
     </div>
     <QuoteTable data={data} quotes={quotes} presentation="proposal" onOpen={onOpen} onEdit={onEdit} onGenerateInvoice={onGenerateInvoice} />
   </section>;

@@ -62,6 +62,16 @@ Esses campos e textos de ajuda sao evidencia da interface, nao confirmacao de fo
 
 No Alpha, o pedido de venda inicial e uma entidade distinta de orcamento, OS, faturamento e documento fiscal.
 
+#### Lista de pedidos, notas e propostas (padrao replicado)
+
+Observado no Bling com dados reais, somente leitura: colunas **Numero, Data, Cliente, Total (R$), Situacao**; na coluna Situacao, alem do badge, as marcas **N** (nota emitida), **C** (contas lancadas) e **E** (estoque lancado). O Alpha replica a busca por nome/e-mail/CPF-CNPJ/numero (CPF/CNPJ tambem pelos digitos), o periodo (data inicial e final), a situacao e as marcas N/C/E em Pedidos de venda. Notas fiscais de saida e Propostas comerciais seguem o mesmo padrao de busca/periodo; nas notas, as marcas sao **P** (pedido de origem), **C** e **E**.
+
+No Bling nao ha tela "A faturar": as contas sao lancadas no proprio documento. O Alpha removeu a aba **A faturar** do Financeiro; **Lancar contas**/**Estornar contas** ficam no menu da OS (somente OS finalizada com valor pendente; a lista marca **Contas a lancar** e **C**), do pedido de venda e da nota.
+
+#### Importar pedidos (planilha)
+
+O formato exato da importacao do Bling nao foi aberto (sessao expirada). O Alpha aceita CSV/XLSX com uma linha por item e as colunas Numero do pedido, Data, Cliente, CPF/CNPJ, E-mail, Telefone, Codigo, Descricao, Quantidade, Valor unitario, Frete, Desconto e Observacoes (ha uma planilha modelo para baixar). Linhas com o mesmo numero formam um pedido **Em aberto**, sem estoque nem contas; clientes inexistentes sao cadastrados; itens precisam existir em Produtos (codigo ou descricao) ou Servicos (descricao); numero ja importado para o mesmo cliente e recusado.
+
 #### Menu de acoes (tres pontos) da linha do pedido
 
 Testado no Bling em modo de teste autorizado com um pedido proprio (pedido de teste n. 19, mantido no Bling). O menu da linha contem: Editar; Gerar nota fiscal; Gerar nota fiscal parcial; Lancar/Estornar estoque; Lancar/Estornar contas; Gerar NFC-e; Gerar nota de servico; Gerar ordem de servico; Clonar venda; Gerar reversao; Imprimir, Imprimir comprovante e Imprimir com detalhes; Imprimir etiqueta, carne e relatorio de producao; Enviar por e-mail/WhatsApp; Emitir boletos; e Alterar situacao (Em aberto, Em andamento, Atendido, Cancelado). No Bling o lancamento de estoque e de contas e independente da situacao.

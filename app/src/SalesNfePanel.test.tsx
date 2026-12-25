@@ -30,6 +30,8 @@ describe("tela de NF-e de saída", () => {
     expect(html).toContain("Incluir nota fiscal");
     expect(html).toContain("o lançamento de várias parcelas para notas de pedidos ainda não é suportado");
     expect(html).toContain("use Contas a receber no Financeiro");
+    expect(html).toContain('aria-label="Pedido PV-0001">P</span>');
+    expect(html).toContain('aria-label="Emitidas a partir de"');
   });
 
   it("abre o editor a partir do pedido com destinatário travado, itens, totais e parcelas", () => {

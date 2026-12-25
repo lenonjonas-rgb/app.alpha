@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import {
   Ban, CircleDot, ClipboardList, Copy, FileText, Mail, MessageCircle, MoreVertical, PackageCheck, PackageMinus,
-  Pencil, Plus, Printer, Receipt, RotateCcw, Search, Tag, Trash2, Undo2, Wallet, Wrench, X,
+  Pencil, Plus, Printer, Receipt, RotateCcw, Search, Tag, Trash2, Undo2, Upload, Wallet, Wrench, X,
 } from "lucide-react";
 import {
   cancelSalesOrder,
@@ -29,6 +29,7 @@ import { Empty, Modal } from "./components";
 import { DropdownMenu } from "./DropdownMenu";
 import type { DropdownAction } from "./DropdownMenu";
 import { SalesOrderPrintModal } from "./SalesOrderPrint";
+import { SalesOrderImportModal } from "./SalesOrderImportModal";
 import type { SalesOrderPrintVariant } from "./SalesOrderPrint";
 
 type FiscalKind = "nfe" | "nfse";
@@ -107,6 +108,8 @@ export function SalesOrdersPanel({ data, commit, onIssueFiscal, onCreateNfe, onO
 }) {
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("Todos");
+  const [periodFrom, setPeriodFrom] = useState("");
+  const [periodTo, setPeriodTo] = useState("");
   const [editingId, setEditingId] = useState("");
   const [draft, setDraft] = useState<SalesOrderDraftInput>(() => blankDraft(data));
   const [formOpen, setFormOpen] = useState(false);
@@ -119,15 +122,20 @@ export function SalesOrdersPanel({ data, commit, onIssueFiscal, onCreateNfe, onO
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [saving, setSaving] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const activeLocations = data.inventory!.locations.filter((location) => location.active);
   const eligibleQuotes = data.quotes.filter((quote) =>
     quote.status === "Aprovado" && !quote.salesOrderId);
   const orders = data.salesOrders
     .filter((order) => statusFilter === "Todos" || order.status === statusFilter)
+    .filter((order) => (!periodFrom || order.date >= periodFrom) && (!periodTo || order.date <= periodTo))
     .filter((order) => {
-      const client = data.clients.find((item) => item.id === order.clientId)?.name ?? "";
-      return `${order.code} ${client} ${order.items.map((item) => item.name).join(" ")}`
-        .toLocaleLowerCase("pt-BR").includes(query.trim().toLocaleLowerCase("pt-BR"));
+      const client = data.clients.find((item) => item.id === order.clientId);
+      const term = query.trim().toLocaleLowerCase("pt-BR");
+      const digits = term.replace(/\D/g, "");
+      if (digits.length >= 3 && client?.document.replace(/\D/g, "").includes(digits)) return true;
+      return `${order.code} ${client?.name ?? ""} ${client?.email ?? ""} ${client?.document ?? ""} ${order.items.map((item) => item.name).join(" ")}`
+        .toLocaleLowerCase("pt-BR").includes(term);
     })
     .toSorted((first, second) => second.date.localeCompare(first.date) || second.code.localeCompare(first.code));
 
@@ -364,31 +372,41 @@ export function SalesOrdersPanel({ data, commit, onIssueFiscal, onCreateNfe, onO
         <h2>Pedidos de venda</h2>
         <p>Use o menu <MoreVertical size={13} aria-hidden="true" /> de cada pedido para lançar estoque, lançar contas, gerar notas, imprimir ou alterar a situação.</p>
       </div>
-      <button className="button primary" onClick={openNew}><Plus size={17} />Novo pedido</button>
+      <div className="sales-order-heading-actions">
+        <button type="button" className="button secondary" onClick={() => { setError(""); setImportOpen(true); }}><Upload size={17} />Importar pedidos</button>
+        <button className="button primary" onClick={openNew}><Plus size={17} />Novo pedido</button>
+      </div>
     </div>
     {notice && <div className="sales-order-notice" role="status"><span>{notice}{createdServiceOrderId && onOpenServiceOrder && <> <button type="button" className="text-button" onClick={() => onOpenServiceOrder(createdServiceOrderId)}>Abrir {data.orders.find((item) => item.id === createdServiceOrderId)?.code ?? "OS"}</button></>}</span><button className="icon-button" aria-label="Fechar aviso" onClick={() => { setNotice(""); setCreatedServiceOrderId(""); }}><X size={15} /></button></div>}
     {error && !formOpen && !cancelOrder && !billing && <div className="error-message" role="alert">{error}<button className="icon-button" aria-label="Fechar erro" onClick={() => setError("")}><X size={15} /></button></div>}
     <div className="sales-order-toolbar">
-      <label className="search-field"><Search size={16} /><input type="search" aria-label="Buscar pedidos de venda" placeholder="Buscar número, cliente ou item" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+      <label className="search-field"><Search size={16} /><input type="search" aria-label="Buscar pedidos de venda" placeholder="Pesquisar por nome, e-mail, CPF/CNPJ ou nº do pedido" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
       <select aria-label="Filtrar situação do pedido" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
         <option>Todos</option>{salesOrderStatuses.map((status) => <option key={status}>{status}</option>)}
       </select>
+      <input type="date" aria-label="Período: data inicial" title="Período: data inicial" value={periodFrom} max={periodTo || undefined} onChange={(event) => setPeriodFrom(event.target.value)} />
+      <input type="date" aria-label="Período: data final" title="Período: data final" value={periodTo} min={periodFrom || undefined} onChange={(event) => setPeriodTo(event.target.value)} />
+      {(query || statusFilter !== "Todos" || periodFrom || periodTo) && <button type="button" className="text-button" onClick={() => { setQuery(""); setStatusFilter("Todos"); setPeriodFrom(""); setPeriodTo(""); }}>Limpar</button>}
     </div>
     <div className="table-scroll">
       <table>
-        <thead><tr><th>Pedido</th><th>Cliente</th><th>Venda</th><th>Entrega prevista</th><th>Total</th><th>Situação</th><th><span className="sr-only">Ações</span></th></tr></thead>
+        <thead><tr><th>Número</th><th>Data</th><th>Cliente</th><th className="amount">Total (R$)</th><th>Situação</th><th><span className="sr-only">Ações</span></th></tr></thead>
         <tbody>{orders.map((order) => {
           const stockPosted = salesOrderStockPosted(order);
           const billed = salesOrderInvoices(data, order.id).length > 0;
+          const nfe = data.outgoingInvoices.find((item) => item.salesOrderId === order.id && item.status !== "Cancelada");
+          const nfse = data.serviceInvoices.find((item) => item.salesOrderId === order.id && item.status !== "Cancelada");
           return <tr key={order.id}>
-            <td><button className="record-link" onClick={() => openOrder(order)}><strong>{order.code}</strong><small>{order.items.length} itens{order.quoteId ? " · orçamento" : ""}{order.serviceOrderId ? " · OS vinculada" : ""}</small></button>
-              {(stockPosted || billed) && <span className="sales-order-flags">
-                {stockPosted && <span title={order.stockEvents.at(-1)?.reason}>Estoque lançado</span>}
-                {billed && <span title="Contas a receber lançadas">Contas lançadas</span>}
-              </span>}</td>
+            <td><button className="record-link" onClick={() => openOrder(order)}><strong>{order.code}</strong><small>{order.items.length} itens{order.quoteId ? " · orçamento" : ""}{order.serviceOrderId ? " · OS vinculada" : ""}</small></button></td>
+            <td>{displayDate(order.date)}</td>
             <td>{data.clients.find((item) => item.id === order.clientId)?.name ?? "Cliente removido"}{order.seller && <small>Vendedor: {order.seller}</small>}</td>
-            <td>{displayDate(order.date)}</td><td>{order.expectedOn ? displayDate(order.expectedOn) : "—"}</td>
-            <td className="amount">{currency(salesOrderTotal(order))}</td><td><SalesOrderStatusBadge status={order.status} /></td>
+            <td className="amount">{currency(salesOrderTotal(order))}</td>
+            <td><SalesOrderStatusBadge status={order.status} />
+              {(nfe || nfse || billed || stockPosted) && <span className="sales-order-flags">
+                {(nfe || nfse) && <span className="flag-n" title={[nfe && `Nota fiscal ${nfe.number}`, nfse && `Nota de serviço RPS ${nfse.rpsNumber}`].filter(Boolean).join(" · ")}>N</span>}
+                {billed && <span className="flag-c" title="Contas lançadas">C</span>}
+                {stockPosted && <span className="flag-e" title={order.stockEvents.at(-1)?.reason ?? "Estoque lançado"}>E</span>}
+              </span>}</td>
             <td><div className="sales-order-actions">
               <DropdownMenu label="Mais ações" accessibleLabel={`Ações do pedido ${order.code}`} triggerIcon={MoreVertical} compact actions={orderActions(order)} />
             </div></td>
@@ -503,6 +521,8 @@ export function SalesOrdersPanel({ data, commit, onIssueFiscal, onCreateNfe, onO
         </button>
       </div>
     </Modal>}
+    {importOpen && <SalesOrderImportModal data={data} commit={commit} onClose={() => setImportOpen(false)}
+      onImported={(message) => { setImportOpen(false); setCreatedServiceOrderId(""); setNotice(message); }} />}
     {printing && <SalesOrderPrintModal data={data} order={data.salesOrders.find((item) => item.id === printing.order.id) ?? printing.order}
       variant={printing.variant} onClose={() => setPrinting(null)} />}
     {cancelOrder && <Modal title={`Cancelar ${cancelOrder.code}`} onClose={() => setCancelOrder(null)}>

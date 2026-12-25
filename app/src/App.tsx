@@ -31,8 +31,10 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   TriangleAlert,
+  Undo2,
   Upload,
   Users,
+  Wallet,
   Wrench,
   X,
 } from "lucide-react";
@@ -55,6 +57,7 @@ import {
   demoDatabase,
   displayDate,
   getOrderDetails,
+  orderBillingDetails,
   orderServiceAddress,
   splitAssemblySelections,
   replicateOrder,
@@ -76,6 +79,8 @@ import { EditorModal, InventoryCountModal, MovementModal } from "./Forms";
 import type { Editor, FormKind } from "./Forms";
 import { CloudAccess } from "./CloudAccess";
 import { OrderPrintable, OrderWorkspace } from "./OrderWorkspace";
+import { OrderBillingModal } from "./OrderBillingModal";
+import { pendingBillingValues, reverseOrderBilling, serviceOrderInvoices } from "./finance";
 import { ReportSettingsPanel } from "./ReportSettingsPanel";
 import { UserSettings } from "./UserSettings";
 import { PasswordSettings } from "./PasswordSettings";
@@ -336,6 +341,7 @@ export default function App() {
   const [notice, setNotice] = useState("");
   const [salesStart, setSalesStart] = useState<{ tab: "nfe" | "nfse"; serviceOrderId?: string; quoteId?: string; nonce: number } | null>(null);
   const [printRequest, setPrintRequest] = useState<{ id: string; technician: boolean } | null>(null);
+  const [billingOrderId, setBillingOrderId] = useState("");
   const [error, setError] = useState("");
   const calendar = useRef<FullCalendar>(null);
   useEffect(() => {
@@ -602,13 +608,24 @@ export default function App() {
   }
   function orderActions(item: Order): DropdownAction[] {
     const current = orderSituation(item);
-    const details = getOrderDetails(item);
+    const details = orderBillingDetails(database, item);
     const hasServices = details.items.some((line) => line.kind === "servico") || details.costs.length > 0;
     const hasProducts = details.items.some((line) => line.kind === "produto");
+    const invoices = serviceOrderInvoices(database, item.id);
+    const pending = pendingBillingValues(database, item);
+    const billable = item.status === "Finalizada" && !getOrderDetails(item).archived && pending.products + pending.services > 0;
+    const billingHint = item.status !== "Finalizada" ? "finalize a OS" : billable ? undefined : "sem valores";
     return [
       { label: "Abrir OS completa", icon: FileText, onSelect: () => openFullOrder(item.id) },
       { label: "Editar", icon: Pencil, onSelect: () => openEditor("order", item.id) },
-      { label: "Gerar nota de serviço", icon: Receipt, separatorBefore: true, disabled: !hasServices,
+      ...(invoices.length ? [{ label: "Estornar contas", icon: Undo2, separatorBefore: true, onSelect: () => {
+        const grouped = invoices.some((invoice) => invoice.orders.length > 1);
+        if (!window.confirm(`Estornar as contas a receber de ${item.code}? ${grouped ? "O faturamento agrupado com outras OS será cancelado inteiro." : "O faturamento será cancelado internamente."}`)) return;
+        act((state) => reverseOrderBilling(state, item.id), `Contas de ${item.code} estornadas.`);
+      } }] : []),
+      ...(!invoices.length || billable ? [{ label: "Lançar contas", icon: Wallet, separatorBefore: !invoices.length, disabled: !billable,
+        hint: billingHint, onSelect: () => { setError(""); setBillingOrderId(item.id); } }] : []),
+      { label: "Gerar nota de serviço", icon: Receipt, disabled: !hasServices,
         hint: hasServices ? undefined : "sem serviços", onSelect: () => openSalesFromOrder("nfse", item.id) },
       { label: "Gerar nota fiscal", icon: FileText, disabled: !hasProducts,
         hint: hasProducts ? undefined : "sem produtos", onSelect: () => openSalesFromOrder("nfe", item.id) },
@@ -752,6 +769,14 @@ export default function App() {
               </td>
               <td>
                 <Badge value={orderSituation(item)} />
+                {(() => {
+                  const pending = item.status === "Finalizada" ? pendingBillingValues(database, item) : { products: 0, services: 0 };
+                  const billed = serviceOrderInvoices(database, item.id).length > 0;
+                  return <>
+                    {billed && <span className="doc-flag billed" title="Contas lançadas">C</span>}
+                    {pending.products + pending.services > 0 && <span className="doc-flag pending" title="Finalizada com contas a lançar">Contas a lançar</span>}
+                  </>;
+                })()}
               </td>
               <td>
                 <div className="row-actions">
@@ -1906,6 +1931,12 @@ export default function App() {
           onMore={() => openFullOrder(activeOrder.id)}
         />
       )}
+      {billingOrderId && (() => {
+        const target = database.orders.find((item) => item.id === billingOrderId);
+        if (!target) return null;
+        return <OrderBillingModal data={database} order={target} commit={commit} onClose={() => setBillingOrderId("")}
+          onBilled={(message) => { setBillingOrderId(""); setError(""); setNotice(message); }} />;
+      })()}
       {printRequest && (() => {
         const target = database.orders.find((item) => item.id === printRequest.id);
         if (!target) return null;

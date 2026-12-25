@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { demoDatabase, getOrderDetails, localDay, orderValues, validateDatabase } from "./domain";
-import { applyFinanceRetention, clearFinanceRetention, billOrders, billingItemSnapshots, cancelFinanceEntry, entryBalance, entryStatus, pendingBillingOrders, pendingBillingValues, previewBilling, reverseSettlement, saveBankAccount, saveFinanceEntry, settleFinanceEntry, splitBillingValues } from "./finance";
+import { applyFinanceRetention, clearFinanceRetention, billOrders, billingItemSnapshots, cancelFinanceEntry, entryBalance, entryStatus, pendingBillingOrders, pendingBillingValues, previewBilling, reverseOrderBilling, reverseSettlement, saveBankAccount, saveFinanceEntry, settleFinanceEntry, splitBillingValues } from "./finance";
 import { FinancePanel } from "./FinancePanel";
 import { FiscalPanel } from "./FiscalPanel";
 import { FiscalInvoiceCalculation } from "./FiscalInvoiceCalculation";
@@ -101,7 +101,7 @@ describe("financeiro", () => {
     const billed = billOrders(data, [data.orders[0].id], options);
     expect(validateDatabase(JSON.parse(JSON.stringify(billed))).finance).toEqual(billed.finance);
   });
-  it("somente OS finalizadas não arquivadas e não faturadas entram em A faturar", () => {
+  it("somente OS finalizadas não arquivadas e não faturadas ficam pendentes de lançamento", () => {
     const data = fixture();
     expect(pendingBillingOrders(data).some((item) => item.id === data.orders[0].id)).toBe(true);
     data.orders[0].status = "Em atendimento";
@@ -120,11 +120,9 @@ describe("financeiro", () => {
     }];
     expect(pendingBillingValues(data, order)).toEqual({ products: 0, services: 0 });
     expect(pendingBillingOrders(data).map((item) => item.id)).not.toContain(order.id);
-    const html = renderToStaticMarkup(<FinancePanel data={data} commit={() => {}} onSuccess={() => {}} onOpenOrder={() => {}} />);
-    expect(html).not.toContain(order.code);
     expect(() => billOrders(data, [order.id], options)).toThrow("não está mais disponível");
   });
-  it.each(["produto", "servico"] as const)("exibe OS com apenas um centavo pendente de %s", (kind) => {
+  it.each(["produto", "servico"] as const)("considera OS com apenas um centavo pendente de %s", (kind) => {
     const data = fixture(false);
     const order = data.orders[0];
     order.details!.discount = 0;
@@ -133,8 +131,6 @@ describe("financeiro", () => {
       name: "Item mínimo", quantity: 1, price: 1, discount: 0,
     }];
     expect(pendingBillingOrders(data).map((item) => item.id)).toContain(order.id);
-    const html = renderToStaticMarkup(<FinancePanel data={data} commit={() => {}} onSuccess={() => {}} onOpenOrder={() => {}} />);
-    expect(html).toContain(order.code);
   });
   it.each([true, false])("fatura exatamente o valor da OS, sem incluir custo interno (cobrar=%s)", (chargeTravel) => {
     const data = fixture(chargeTravel);
@@ -379,15 +375,22 @@ describe("financeiro", () => {
     contradictory.finance.entries.push({ ...contradictory.finance.entries[0], id: "conflict-entry", invoiceId: invoice.id, amount: 1 });
     expect(() => validateDatabase(contradictory)).toThrow("Rateio divergente");
   });
-  it("renderiza aba A faturar com OS, totais e navegação do módulo", () => {
+  it("abre em Contas a receber, sem a tela A faturar: as contas são lançadas na OS, no pedido ou na nota", () => {
     const data = fixture();
     const html = renderToStaticMarkup(<FinancePanel data={data} commit={() => {}} onSuccess={() => {}} onOpenOrder={() => {}} />);
-    for (const text of ["Contas a receber", "Contas a pagar", "Bancos", "Faturamentos", data.orders[0].code,
-      "Buscar por OS, serviço ou cliente", "Resumo da seleção", "Revisar faturamento", "Faturar selecionadas",
-      "Selecionar ordens", "Condições e valores", "Nota fiscal", "não emite nem transmite a nota"])
-      expect(html).toContain(text);
-    expect(html).not.toContain('class="finance-metrics"');
-    expect(html).not.toContain("Gerar remessa");
+    for (const text of ["Contas a receber", "Contas a pagar", "Faturamentos", "Nova conta a receber"]) expect(html).toContain(text);
+    for (const text of ["A faturar", "Faturar selecionadas", data.orders[0].code]) expect(html).not.toContain(text);
+  });
+  it("estorna as contas da OS e cancela o faturamento agrupado inteiro", () => {
+    const data = fixture();
+    const second = { ...data.orders[0], id: "second", code: "OS-9999" };
+    data.orders.push(second);
+    const billed = billOrders(data, [data.orders[0].id, second.id], options);
+    expect(pendingBillingOrders(billed)).toHaveLength(0);
+    const reversed = reverseOrderBilling(billed, second.id);
+    expect(reversed.finance.invoices.every((invoice) => invoice.canceled)).toBe(true);
+    expect(pendingBillingOrders(reversed).map((order) => order.id)).toEqual([data.orders[0].id, second.id]);
+    expect(() => reverseOrderBilling(reversed, second.id)).toThrow("não possui contas");
   });
   it("mostra o próximo passo fiscal nos faturamentos internos ativos", () => {
     const data = fixture();

@@ -1,5 +1,5 @@
 import {
-  changeSalesOrderStatus, getOrderDetails, localDay, makeId, postSalesOrderStock, reverseSalesOrderStock, salesOrderLineTotal,
+  changeSalesOrderStatus, localDay, makeId, orderBillingDetails, postSalesOrderStock, reverseSalesOrderStock, salesOrderLineTotal,
   salesOrderStockPosted, salesOrderTotal, validateDatabase,
 } from "./domain";
 import type { Client, Database, SalesOrder } from "./domain";
@@ -572,7 +572,7 @@ export function nfeDraftFromServiceOrder(data: Database, orderId: string): Outgo
   if (!order) throw new Error("Ordem de serviço não encontrada.");
   const existing = data.outgoingInvoices.find((item) => item.serviceOrderId === order.id && item.status !== "Cancelada");
   if (existing) return existing;
-  const details = getOrderDetails(order);
+  const details = orderBillingDetails(data, order);
   const lines = details.items.filter((item) => item.kind === "produto");
   if (!lines.length) throw new Error("A OS não possui produtos para gerar a nota fiscal.");
   const nets = lines.map((line) => Math.round(line.quantity * line.price) - line.discount);

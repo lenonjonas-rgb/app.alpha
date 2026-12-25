@@ -124,7 +124,7 @@ describe("transferências internas", () => {
     expect(filtered.match(/"Transferência interna"/g)).toHaveLength(1);
     expect(filtered).not.toContain('"Entrada"');
   });
-  it("renderiza listagem, histórico e impacto no fluxo sem alterar comportamento de A faturar", () => {
+  it("renderiza listagem, histórico e impacto no fluxo de caixa", () => {
     const data = recordFinanceTransfer(fixture(), transfer(), true);
     const html = renderToStaticMarkup(<FinancePanel data={data} initialTab="Transferências" commit={() => {}} onSuccess={() => {}} onOpenOrder={() => {}} />);
     expect(html).toContain("Registrar transferência");

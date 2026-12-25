@@ -1,4 +1,4 @@
-import { currency, getOrderDetails, localDay, makeId, validateDatabase } from "./domain";
+import { currency, localDay, makeId, orderBillingDetails, validateDatabase } from "./domain";
 import type { Client, Database } from "./domain";
 import { cancelFinanceEntry, salesOrderInvoices, splitBillingValues } from "./finance";
 import { financeEntrySchema } from "./financeSchema";
@@ -341,7 +341,7 @@ export function nfseDraftFromServiceOrder(data: Database, orderId: string): Serv
   if (existing) return existing;
   const invoice = serviceInvoiceFor(data, order.id);
   if (invoice) return { ...nfseDraftFromBillingInvoice(data, invoice.id), serviceOrderId: order.id };
-  const details = getOrderDetails(order);
+  const details = orderBillingDetails(data, order);
   const amount = splitBillingValues(details).services;
   if (amount <= 0) throw new Error("A OS não possui serviços para gerar a nota de serviço.");
   const client = data.clients.find((item) => item.id === order.clientId);

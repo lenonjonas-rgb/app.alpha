@@ -43,6 +43,7 @@ import {
   withOtherExpenseService,
 } from "./domain";
 import { billSalesOrder, pendingBillingOrders, previewBilling, previewSalesOrderBilling, reverseSalesOrderBilling, salesOrderInvoices, saveBankAccount } from "./finance";
+import { nfseDraftFromServiceOrder } from "./serviceInvoices";
 
 describe("dados locais", () => {
   it("valida a base de demonstracao", () =>
@@ -693,6 +694,7 @@ describe("orcamentos e OS", () => {
       ? { ...item, status: "Finalizada" as const, details: { ...getOrderDetails(item), items: [] } } : item) };
     expect(pendingBillingOrders(legacy).map((item) => item.id)).toContain(id);
     expect(previewBilling(legacy, [id])[0]).toMatchObject({ kind: "Serviços", amount: total(data.quotes[0]) });
+    expect(nfseDraftFromServiceOrder(legacy, id).service.amount).toBe(total(data.quotes[0]));
     const unlinked = { ...legacy, quotes: legacy.quotes.map((item) => ({ ...item, orderId: "" })) };
     expect(pendingBillingOrders(unlinked).map((item) => item.id)).not.toContain(id);
     const relinked = associateQuote(unlinked, id, data.quotes[0].id);

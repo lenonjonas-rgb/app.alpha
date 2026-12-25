@@ -2401,7 +2401,7 @@ export function convertQuote(data: Database, quoteId: string): Database {
     ? data.clients.find((client) => client.id === quote.assemblyClientId) : undefined;
   if (quote.assemblyClientId && quote.assemblyClientId !== quote.clientId && !site)
     throw new Error("Cliente que receberá a montagem não encontrado. Confira o cadastro antes de gerar a OS.");
-  // Sem pedido de venda, a OS carrega os valores do orçamento para entrar em "A faturar" ao ser finalizada.
+  // Sem pedido de venda, a OS carrega os valores do orçamento para lançar contas ao ser finalizada.
   const billed = quote.salesOrderId ? {} : quoteOrderValues(quote);
   const order: Order = {
     id: orderId,

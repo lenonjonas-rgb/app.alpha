@@ -19,6 +19,7 @@ import {
 import type { OutgoingInvoice } from "./outgoingInvoiceSchema";
 import { nfeDraftFromQuote } from "./quoteInvoices";
 import "./NfeEditor.css";
+import "./SalesOrdersPanel.css";
 
 type View = { kind: "list" } | { kind: "edit"; nfe: OutgoingInvoice } | { kind: "settings" } | { kind: "backend" };
 
@@ -60,6 +61,8 @@ export function SalesNfePanel({ data, commit, initialOrderId, initialServiceOrde
   });
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("");
+  const [periodFrom, setPeriodFrom] = useState("");
+  const [periodTo, setPeriodTo] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState(startError);
   const [validation, setValidation] = useState<{ nfe: OutgoingInvoice; issues: string[]; warnings: string[] } | null>(null);
@@ -70,11 +73,14 @@ export function SalesNfePanel({ data, commit, initialOrderId, initialServiceOrde
 
   const rows = useMemo(() => {
     const term = query.trim().toLocaleLowerCase("pt-BR");
+    const digits = term.replace(/\D/g, "");
     return [...data.outgoingInvoices]
       .filter((item) => !status || item.status === status)
-      .filter((item) => !term || nfeNumberLabel(item).includes(term) || item.recipient.name.toLocaleLowerCase("pt-BR").includes(term))
+      .filter((item) => (!periodFrom || item.issueDate >= periodFrom) && (!periodTo || item.issueDate <= periodTo))
+      .filter((item) => !term || nfeNumberLabel(item).includes(term) || item.recipient.name.toLocaleLowerCase("pt-BR").includes(term)
+        || (digits.length >= 3 && (item.recipient.document ?? "").replace(/\D/g, "").includes(digits)))
       .sort((a, b) => b.issueDate.localeCompare(a.issueDate) || b.number - a.number);
-  }, [data.outgoingInvoices, query, status]);
+  }, [data.outgoingInvoices, query, status, periodFrom, periodTo]);
   const active = data.outgoingInvoices.filter((item) => item.status !== "Cancelada");
   const activeTotal = active.reduce((sum, item) => sum + nfeTotals(item).total, 0);
 
@@ -178,26 +184,32 @@ export function SalesNfePanel({ data, commit, initialOrderId, initialServiceOrde
       <div>
         <div className="sales-nfe-toolbar">
           <label className="search-field"><Search size={16} aria-hidden="true" />
-            <input aria-label="Pesquisar notas fiscais" placeholder="Pesquise por número ou destinatário" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+            <input aria-label="Pesquisar notas fiscais" placeholder="Pesquise por número, nome ou CPF/CNPJ" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+          <input type="date" aria-label="Emitidas a partir de" value={periodFrom} onChange={(event) => setPeriodFrom(event.target.value)} />
+          <input type="date" aria-label="Emitidas até" value={periodTo} onChange={(event) => setPeriodTo(event.target.value)} />
           <select aria-label="Situação" value={status} onChange={(event) => setStatus(event.target.value)}>
             <option value="">Todas as situações</option><option>Pendente</option><option>Cancelada</option>
           </select>
+          {(query || status || periodFrom || periodTo) && <button type="button" className="text-button"
+            onClick={() => { setQuery(""); setStatus(""); setPeriodFrom(""); setPeriodTo(""); }}>Limpar</button>}
         </div>
         <div className="table-scroll"><table>
-          <thead><tr><th>Número</th><th>Data de emissão</th><th>Nome</th><th>Situação</th><th className="amount">Valor</th><th><span className="sr-only">Indicadores</span></th><th><span className="sr-only">Ações</span></th></tr></thead>
+          <thead><tr><th>Número</th><th>Data de emissão</th><th>Nome</th><th className="amount">Valor (R$)</th><th>Situação</th><th><span className="sr-only">Ações</span></th></tr></thead>
           <tbody>{rows.map((nfe) => {
             const order = nfe.salesOrderId ? data.salesOrders.find((item) => item.id === nfe.salesOrderId) : undefined;
             const accounts = nfeAccountsPosted(data, nfe);
+            const stock = nfeStockPosted(data, nfe);
             return <tr key={nfe.id}>
               <td><button type="button" className="record-link" onClick={() => setView({ kind: "edit", nfe })}><strong>{nfeNumberLabel(nfe)}</strong><small>Série {nfe.series}</small></button></td>
               <td>{displayDate(nfe.issueDate)}</td>
               <td>{nfe.recipient.name || "—"}</td>
-              <td><span className={`badge ${nfe.status === "Pendente" ? "amber" : "red"}`}>{nfe.status}</span></td>
               <td className="amount">{currency(nfeTotals(nfe).total)}</td>
-              <td><span className="sales-nfe-icons">
-                {accounts && <Wallet size={15} aria-label="Contas lançadas"><title>Contas lançadas</title></Wallet>}
-                {order && <ClipboardList size={15} aria-label={`Pedido ${order.code}`}><title>{`Pedido ${order.code}`}</title></ClipboardList>}
-              </span></td>
+              <td><span className={`badge ${nfe.status === "Pendente" ? "amber" : "red"}`}>{nfe.status}</span>
+                <span className="sales-order-flags">
+                  {order && <span className="flag-p" title={`Pedido ${order.code}`} aria-label={`Pedido ${order.code}`}>P</span>}
+                  {accounts && <span className="flag-c" title="Contas lançadas" aria-label="Contas lançadas">C</span>}
+                  {stock && <span className="flag-e" title="Estoque lançado" aria-label="Estoque lançado">E</span>}
+                </span></td>
               <td><DropdownMenu label="Mais ações" accessibleLabel={`Ações da nota ${nfeNumberLabel(nfe)}`} triggerIcon={MoreVertical} compact actions={actions(nfe)} /></td>
             </tr>;
           })}</tbody>

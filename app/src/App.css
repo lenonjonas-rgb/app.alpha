@@ -932,6 +932,24 @@ td .record-link strong {
   color: #a4565d;
   background: #f8eeee;
 }
+.doc-flag {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+  vertical-align: middle;
+}
+.doc-flag.billed {
+  background: #7a9a3a;
+}
+.doc-flag.pending {
+  background: #b7791f;
+}
+
 .technician-avatar {
   width: 25px;
   height: 25px;
