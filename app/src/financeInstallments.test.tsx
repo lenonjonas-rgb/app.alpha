@@ -6,6 +6,7 @@ import { cancelFinanceEntry, entryBalance, reverseSettlement, saveBankAccount, s
 import { previewFinanceInstallments, saveFinanceInstallments } from "./financeInstallments";
 import { managementReport, managementCsv } from "./financeManagement";
 import { FinancePanel } from "./FinancePanel";
+import { EntryDetail } from "./FinanceAccountsList";
 import type { FinanceEntry } from "./financeSchema";
 import { banking, importStatement, matchBankSettlement } from "./bankReconciliation";
 
@@ -114,8 +115,10 @@ describe("parcelamento de contas manuais", () => {
   it("interface apresenta número, grupo e total original das parcelas", () => {
     const html = renderToStaticMarkup(<FinancePanel data={plan()} initialTab="Contas a pagar" commit={() => {}}
       onSuccess={() => {}} onOpenOrder={() => {}} />);
-    expect(html).toContain("Parcela 1");
-    expect(html).toContain("Total original:");
-    expect(html).toContain("Cada parcela possui baixa e cancelamento independentes");
+    expect(html).toContain("Parcela 1/");
+    const data = plan(), first = data.finance.entries.find((item) => item.installment?.number === 1)!;
+    const detail = renderToStaticMarkup(<EntryDetail data={data} entry={data.finance.entries.find((item) => item.id === first.id)!} today="2024-02-01" receiving fiscal={null} onClose={() => {}} onOpenOrder={() => {}} onSettle={() => {}} onReverse={() => {}} actions={[]} />);
+    expect(detail).toContain("Total original:");
+    expect(detail).toContain("Cada parcela possui baixa e cancelamento independentes");
   });
 });

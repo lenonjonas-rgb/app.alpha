@@ -153,6 +153,21 @@ Foram consultadas as abas de caixas e bancos, contas a pagar/receber, remessas e
 
 Por decisao do usuario, o Alpha prioriza gestao interna e regras configuraveis por vendedor; integracoes reais dependem de contratacao e homologacao posteriores. A implementacao e seus limites estao no [README.md](../README.md): nao pressupor equivalencia completa com o Bling, retorno CNAB ou DRE contabil.
 
+#### Contas a receber/pagar e Preferencias (padrao replicado)
+
+- **Lista de contas:** seletor de conta financeira, busca, gaveta de filtros (conta, categoria, forma de pagamento, vendedor, valor minimo/maximo), periodo de vencimento e opcoes Todas / Em aberto (inclui atrasadas) / Atrasadas / Emitidas / Liquidadas / Canceladas. Colunas Cliente/Fornecedor, Historico com a origem ("Ref. a ordem de servico n X", "Ref. ao pedido de venda n X"), forma de pagamento, vencimento, valor e situacao ("Atrasada demais" acima de 30 dias). O menu de tres pontos oferece baixa total/parcial, recibo, duplicata/nota promissoria, cobranca por e-mail/WhatsApp, categoria e exclusao. O painel lateral concentra incluir conta, acoes em lote (baixa, categorias, remessa, impressao agrupada por fornecedor, recibos, duplicatas, planilha) e totais.
+- **Detalhe da conta:** dados, pagamento, parcela/total original, ocorrencias com estorno e motivo dos ajustes, resumo de saldo, juros, multa e principal liquidado, e link para a origem.
+- **Juros e multa:** mesma regra do Bling (juros simples = saldo x taxa mensal x dias / 30; multa unica sobre o saldo). Sao preenchidos automaticamente na baixa apenas de contas manuais; em contas de OS/faturamento ou com retencao continuam informativos, porque o backend recusa ajustes nesses casos.
+- **Engrenagem (Preferencias):** icone no canto superior direito abre `#preferences`, com as 15 categorias do Bling, busca, cards e "Tabelas e configuracoes adicionais". Somente o Master edita. Opcoes marcadas "Ativo no Alpha" ja tem efeito:
+  - Sistema/Cadastros: tema escuro; CPF/CNPJ duplicado (desligado, o cadastro de cliente bloqueia documento ja usado).
+  - Vendas: proximo numero (PV), vendedor obrigatorio, observacao padrao, totais na lista, e-mail (assunto, copia, resposta, mensagem) e WhatsApp do pedido, logo e numero do item na impressao, codigo/limite de descricao/observacao/rodape do comprovante.
+  - Propostas: proximo numero (ORC), observacao padrao, totais na lista, e-mail, impressao (numero do item, quantidades, valores, totais, assinatura e data de aprovacao).
+  - Ordens de servico: proximo numero, observacao padrao, totais na lista, e-mail e WhatsApp com modelo, impressao (ocultar valores, ocultar cliente, assinatura padrao e rotulo).
+  - NF-e: frete por conta (quando salvo), especie, quantidade de volumes, CPF/CNPJ autorizado ao XML e totais na lista. NFS-e: serie, proximo RPS, aliquota de ISS, ISS retido, retencoes de INSS e PIS/COFINS/CSLL e descricao padrao (o conjunto de tributos padrao prevalece). Contratos: totais na lista.
+  - Financas: cabecalho do recibo (pagar/receber), vencimento como data de baixa, titulo de credito impresso e assunto/copia/mensagem da cobranca.
+  - "Proximo numero" e minimo: nunca reaproveita um codigo ja usado. E-mails abrem o cliente de e-mail do usuario (mailto); o remetente so tera efeito quando houver servidor SMTP.
+  - Sem efeito por dependerem de modulos que o Alpha nao tem: lojas virtuais/marketplaces, NFC-e e frente de caixa, ordens de producao, lotes, checkout/picking, Correios/logistica, Sintegra/SPED, balancas, servidor de e-mail (SMTP), boletos automaticos e estoque negativo (o schema exige estoque nao negativo). Pedido de compra nao tem campo de observacao no Alpha. Ficam salvas em `settings.preferences`; links sem destino aparecem como "em breve".
+
 ## 4. Estado e riscos do Alpha
 
 O inventario local confirma um ERP de assistencia tecnica ja amplo, mas com profundidade diferente do escopo de varejo/e-commerce do Bling:

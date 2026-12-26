@@ -8,7 +8,7 @@ import {
   equipmentSelectionSchema,
   lineSchema,
   makeId,
-  nextCode,
+  nextDocumentCode,
   orderDetailsSchema,
   getOrderDetails,
   serviceLocationSchema,
@@ -61,6 +61,7 @@ import { assertTravelReady, routeTolls, sameTravelEndpoint, travelEndpoint, trav
 import type { Travel } from "./travel";
 import { assistanceEndpoint, calculateTravelRoute } from "./travelClient";
 import { addMaintenanceContractCharge, maintenanceContractLifecycle } from "./maintenanceContracts";
+import { preferenceText, preferenceToggle } from "./preferences";
 
 export type FormKind =
   | "client"
@@ -669,6 +670,12 @@ export function EditorModal({
               group: getText(form, "group"),
               active: getText(form, "active") === "true",
             };
+            const digits = record.document.replace(/\D/g, "");
+            const previous = current.clients.find((item) => item.id === recordId)?.document.replace(/\D/g, "");
+            if (digits && digits !== previous && !preferenceToggle(current.settings.preferences, "contatos.documentoDuplicado")) {
+              const duplicate = current.clients.find((item) => item.id !== recordId && item.document.replace(/\D/g, "") === digits);
+              if (duplicate) throw new Error(`CPF/CNPJ já cadastrado para ${duplicate.name}. Para permitir duplicados, ative a opção em Preferências > Cadastros.`);
+            }
             return { ...current, clients: upsert(current.clients, record) };
           }
           case "equipment": {
@@ -831,7 +838,7 @@ export function EditorModal({
             };
             const record: Order = {
               id: recordId,
-              code: existing?.code ?? nextCode(current.orders, "OS"),
+              code: existing?.code ?? nextDocumentCode(current, "OS"),
               clientId: getText(form, "clientId"),
               equipmentId: equipmentLinks.equipmentId,
               title: getText(form, "title"),
@@ -876,7 +883,7 @@ export function EditorModal({
             const assemblyClientId = getText(form, "assemblyClientId");
             const record: Quote = {
               id: recordId,
-              code: existing?.code ?? nextCode(current.quotes, "ORC"),
+              code: existing?.code ?? nextDocumentCode(current, "ORC"),
               clientId: quoteClientId,
               date: getText(form, "date"),
               expires: getText(form, "expires"),
@@ -1377,7 +1384,7 @@ export function EditorModal({
                   Orientações e relato
                   <textarea
                     name="notes"
-                    defaultValue={order?.notes}
+                    defaultValue={order ? order.notes : preferenceText(data.settings.preferences, "os.observacaoPadrao")}
                     maxLength={6000}
                     rows={4}
                   />
@@ -1622,7 +1629,7 @@ export function EditorModal({
                   Condições e observações
                   <textarea
                     name="notes"
-                    defaultValue={quote?.notes}
+                    defaultValue={quote ? quote.notes : preferenceText(data.settings.preferences, "propostas.observacaoPadrao").slice(0, 3000)}
                     rows={3}
                     maxLength={3000}
                   />

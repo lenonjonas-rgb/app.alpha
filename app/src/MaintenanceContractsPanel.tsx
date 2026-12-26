@@ -19,6 +19,8 @@ import {
 } from "./maintenanceContracts";
 import type { MaintenanceContractLifecycle } from "./maintenanceContracts";
 import { prepareAttachment } from "./mobile";
+import { ListTotals } from "./ListTotals";
+import { preferenceToggle } from "./preferences";
 import { errorMessage } from "./useDatabase";
 
 type Commit = (update: (current: Database) => Database) => void;
@@ -147,7 +149,9 @@ export function MaintenanceContractsPanel({ data, commit, onSuccess }: {
           <td><DropdownMenu accessibleLabel={`Mais ações: ${item.name}`} actions={actions(item)} /></td>
         </tr>;
       })}</tbody>
-    </table>{!contracts.length && <Empty title="Nenhum contrato encontrado" />}</div>
+    </table>{!contracts.length && <Empty title="Nenhum contrato encontrado" />}
+    {preferenceToggle(data.settings.preferences, "contratos.exibirTotais") && contracts.length > 0 &&
+      <ListTotals count={contracts.length} amount={contracts.reduce((sum, item) => sum + item.monthlyAmount, 0)} />}</div>
     <p>Cobertura, valor e intervalo são preservados após o cadastro; a cobrança (vencimento, periodicidade, desconto, nota e OS) pode ser ajustada em "Editar cobrança". Para mudar a cobertura ou o valor, encerre este contrato e cadastre outro (use "Clonar contrato").</p>
     {editor && <ContractEditor data={data} editor={editor} onClose={() => setEditor(null)} onSave={(update) => {
       commit(update);

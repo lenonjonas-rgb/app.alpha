@@ -9,6 +9,7 @@ import { filterFinanceEntries, financeEntriesCsv } from "./financeStatements";
 import { FinanceEntryDetailsFields } from "./FinanceEntryDetailsFields";
 import { readFinanceEntryDetails } from "./financeEntryDetails";
 import { FinancePanel } from "./FinancePanel";
+import { EntryDetail } from "./FinanceAccountsList";
 import type { FinanceEntry, FinanceRecurrence } from "./financeSchema";
 import type { FinanceEntryFilter } from "./financeStatements";
 
@@ -46,7 +47,7 @@ describe("detalhes de contas financeiras", () => {
     expect(() => readFinanceEntryDetails(form)).toThrow("percentuais");
     form.set("monthlyInterestRate", "");
     expect(() => readFinanceEntryDetails(form)).toThrow("percentuais");
-    expect(renderToStaticMarkup(<FinanceEntryDetailsFields kind="Receber" />)).toContain("apenas informativos");
+    expect(renderToStaticMarkup(<FinanceEntryDetailsFields kind="Receber" />)).toContain("calculados na baixa");
   });
   it("mantém detalhes em todas as parcelas e rejeita alteração isolada", () => {
     const data = saveFinanceInstallments(fixture(), entry(), ["2024-01-31", "2024-02-29", "2024-03-31"], true);
@@ -82,9 +83,11 @@ describe("detalhes de contas financeiras", () => {
       .toContain('"DOC-123"');
     const html = renderToStaticMarkup(<FinancePanel data={data} initialTab="Contas a receber" commit={() => {}}
       onSuccess={() => {}} onOpenOrder={() => {}} />);
-    expect(html).toContain("Exportar contas CSV");
-    expect(html).toMatch(/Juros mensal informativo:.*1,25.*%/);
-    expect(html).toContain("Com baixa parcial");
+    expect(html).toContain("Exportar planilha");
+    expect(html).toContain("DOC-123");
+    const detail = renderToStaticMarkup(<EntryDetail data={data} entry={data.finance.entries.find((item) => item.id === "entry")!} today="2024-02-01" receiving fiscal={null} onClose={() => {}} onOpenOrder={() => {}} onSettle={() => {}} onReverse={() => {}} actions={[]} />);
+    expect(detail).toMatch(/Juros mensal \(%\).*1,25/);
+    expect(detail).toMatch(/Principal liquidado<strong>R\$\s30,00/);
     data = reverseSettlement(data, "entry", "partial");
     data = cancelFinanceEntry(data, "entry");
     expect(filterFinanceEntries(data, { ...initialFilter, status: "Cancelada" })).toHaveLength(1);

@@ -447,7 +447,7 @@ describe("compras e fornecedores", () => {
       "Devolver ao fornecedor", "abate contas a pagar em aberto"])
       expect(html).toContain(text);
     const accounts = renderToStaticMarkup(<FinancePanel data={data} commit={() => {}} onSuccess={() => {}} onOpenOrder={() => {}} initialTab="Contas a pagar" />);
-    expect(accounts).toContain("Pedido de compra: ");
+    expect(accounts).toContain("Ref. ao pedido de compra ");
     expect(accounts).toContain("purchase");
   });
 });

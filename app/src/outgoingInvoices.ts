@@ -6,8 +6,9 @@ import type { Client, Database, SalesOrder } from "./domain";
 import { cancelFinanceEntry, salesOrderInvoices, splitBillingValues } from "./finance";
 import { financeEntrySchema } from "./financeSchema";
 import type { FinanceEntry, Invoice } from "./financeSchema";
-import { outgoingInvoiceSchema } from "./outgoingInvoiceSchema";
+import { nfeFreightModes, outgoingInvoiceSchema } from "./outgoingInvoiceSchema";
 import type { NfeInstallment, NfeItem, OutgoingInvoice } from "./outgoingInvoiceSchema";
+import { preferenceNumber, preferenceSaved, preferenceText } from "./preferences";
 
 export type NfeFieldType = "text" | "number" | "money" | "percent" | "select" | "checkbox" | "date" | "textarea";
 export type NfeField = {
@@ -485,6 +486,10 @@ function eventAt(previous?: string) {
 
 export function blankNfe(data: Database): OutgoingInvoice {
   const at = new Date().toISOString();
+  const prefs = data.settings.preferences;
+  const freightBy = preferenceSaved(prefs, "nfe.fretePorConta").split(" ")[0];
+  const xmlDocument = preferenceText(prefs, "nfe.xmlCnpj").trim();
+  const volumes = Math.trunc(preferenceNumber(prefs, "nfe.volumePadrao"));
   return {
     id: makeId(), kind: "nfe", status: "Pendente", number: nextNfeNumber(data), series: "1",
     outputType: "Emissão própria", store: "", businessUnit: "", operationNature: defaultOperationNature,
@@ -493,14 +498,15 @@ export function blankNfe(data: Database): OutgoingInvoice {
     purpose: "1", presence: "9", recipient: recipientFromClient(undefined), items: [], autoCalculation: true,
     retentions: { minimum: 0, base: 0, ir: 0, csll: 0, pis: 0, cofins: 0, iss: 0 },
     transport: {
-      mode: "none", freightBy: "9", logistics: "",
+      mode: "none", freightBy: nfeFreightModes.some(([value]) => value === freightBy) ? freightBy as OutgoingInvoice["transport"]["freightBy"] : "9", logistics: "",
       carrier: { name: "", plate: "", plateState: "", rntc: "", document: "", stateRegistration: "", state: "", city: "", address: "" },
-      volumes: { quantity: "", grossWeight: "", netWeight: "", numbering: "", species: "", brand: "" },
+      volumes: { quantity: volumes ? String(volumes) : "", grossWeight: "", netWeight: "", numbering: "",
+        species: preferenceText(prefs, "nfe.especie").trim().slice(0, 60), brand: "" },
       differentDelivery: false,
       delivery: { name: "", document: "", postalCode: "", state: "", city: "", district: "", street: "", number: "", complement: "" },
     },
     payment: { terms: "", category: "Vendas de mercadorias", installments: [] },
-    xmlAuthorized: [],
+    xmlAuthorized: xmlDocument ? [{ name: "", document: xmlDocument.slice(0, 20) }] : [],
     additional: { storeOrderNumber: "", storeOrigin: "", channel: "", complementary: "", natureComplementary: "", fiscoInfo: "" },
     salesOrderId: "", serviceOrderId: "", quoteId: "", invoiceId: "", entryIds: [], createdAt: at, updatedAt: at,
     events: [{ at, description: "Nota fiscal incluída" }],

@@ -112,3 +112,45 @@ small {
   opacity: 0;
   overflow: hidden;
 }
+
+/* Tema escuro: inverte apenas a area de conteudo (clara); a barra lateral ja e escura. */
+html[data-theme="dark"] {
+  background: #161719;
+  color-scheme: dark;
+}
+
+html[data-theme="dark"] .workspace,
+html[data-theme="dark"] dialog.modal,
+html[data-theme="dark"] .toast {
+  filter: invert(0.9) hue-rotate(180deg);
+}
+
+html[data-theme="dark"] .workspace img,
+html[data-theme="dark"] .workspace video,
+html[data-theme="dark"] .workspace canvas,
+html[data-theme="dark"] .workspace iframe,
+html[data-theme="dark"] dialog.modal img {
+  filter: invert(1) hue-rotate(180deg);
+}
+
+/* Preferencias: linha de assinatura, rodape de comprovante e totais das listas. */
+.print-signature-line {
+  margin-top: 32px;
+  text-align: center;
+}
+
+.print-signature-line p {
+  margin: 4px 0;
+}
+
+.receipt-footer {
+  margin-top: 12px;
+  text-align: center;
+  font-size: 0.85rem;
+}
+
+.list-totals {
+  display: flex;
+  gap: 16px;
+  justify-content: flex-end;
+}

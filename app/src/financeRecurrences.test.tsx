@@ -158,6 +158,6 @@ describe("recorrências mensais financeiras", () => {
     expect(html).toContain("Gerar contas");
     expect(html).toContain("não cancela contas existentes");
     expect(renderToStaticMarkup(<FinancePanel {...props} initialTab="Contas a pagar" />)).toContain("2026-01");
-    expect(renderToStaticMarkup(<FinancePanel {...props} />)).toContain("Nova conta a receber");
+    expect(renderToStaticMarkup(<FinancePanel {...props} />)).toContain("Incluir conta");
   });
 });

@@ -1,4 +1,4 @@
-import { defaultQuestionnaires, localDay, makeId, nextCode, orderDetailsSchema, validateDatabase } from "./domain";
+import { defaultQuestionnaires, localDay, makeId, nextDocumentCode, orderDetailsSchema, validateDatabase } from "./domain";
 import type { Database, MaintenanceContract, Order } from "./domain";
 import { contractBilling, contractBillingSchema, contractPeriodicities } from "./contractChargeSchema";
 import type { ContractBilling, ContractCharge } from "./contractChargeSchema";
@@ -116,7 +116,7 @@ function nfseForCharge(data: Database, contract: MaintenanceContract, charge: Co
 function orderForCharge(data: Database, contract: MaintenanceContract, charge: ContractCharge): Order {
   const at = new Date().toISOString();
   return {
-    id: makeId(), code: nextCode(data.orders, "OS"), clientId: contract.clientId, equipmentId: contract.equipmentIds[0] ?? "",
+    id: makeId(), code: nextDocumentCode(data, "OS"), clientId: contract.clientId, equipmentId: contract.equipmentIds[0] ?? "",
     title: `Contrato ${contract.name} · ${monthLabel(charge.period)}`.slice(0, 160), technician: data.settings.technician, technicianUserId: "",
     date: localDay(), time: "09:00", duration: 60, type: "Preventiva", priority: "Media", status: "Aberta",
     details: orderDetailsSchema.parse({ createdAt: at, ...defaultQuestionnaires(data, "Preventiva") }),

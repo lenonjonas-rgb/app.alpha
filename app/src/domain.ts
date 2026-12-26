@@ -6,6 +6,7 @@ import { detectEquipmentCategory } from "./equipmentCategories";
 import { orderTypeQuestionnaireSchema, questionnaireDisplaySchema, questionnaireTemplateSchema, questionDefinitionSchema, requiresJustification, signatureSchema } from "./questionnaireSchema";
 import type { QuestionnaireTemplate } from "./questionnaireSchema";
 import { reportSettingsSchema } from "./reportSettings";
+import { preferenceNumber, preferencesSchema } from "./preferences";
 import { servicePointSchema, travelSchema, travelValues } from "./travel";
 import { financeSchema, validateFinance } from "./financeSchema";
 import type { FinanceEntry } from "./financeSchema";
@@ -559,6 +560,7 @@ export const databaseSchema = z.object({
   orderTypeQuestionnaires: z.array(orderTypeQuestionnaireSchema).default([]),
   settings: z.object({
     reportSettings: reportSettingsSchema.prefault({}),
+    preferences: preferencesSchema,
     nfseTaxSets: nfseTaxSetsSchema.default([]),
     company: text,
     technician: text,
@@ -1209,7 +1211,7 @@ export function replicateOrder(
   const record: Order = {
     ...original,
     id: makeId(),
-    code: nextCode(data.orders, "OS"),
+    code: nextDocumentCode(data, "OS"),
     date,
     time,
     status: "Aberta",
@@ -2339,6 +2341,7 @@ export function changeOrderSituation(data: Database, orderId: string, next: Orde
 export function nextCode(
   collection: { code: string }[],
   prefix: string,
+  start = 0,
 ): string {
   const next =
     Math.max(
@@ -2347,7 +2350,14 @@ export function nextCode(
         (record) => Number(record.code.replace(prefix + "-", "")) || 0,
       ),
     ) + 1;
-  return `${prefix}-${String(next).padStart(4, "0")}`;
+  return `${prefix}-${String(Math.max(next, Math.trunc(start))).padStart(4, "0")}`;
+}
+
+const codePreferences = { PV: "vendas.proximoNumero", ORC: "propostas.proximoNumero", OS: "os.proximoNumero" } as const;
+/** Próximo código respeitando o "Próximo número" das Preferências (nunca reaproveita um número já usado). */
+export function nextDocumentCode(data: Pick<Database, "settings" | "orders" | "quotes" | "salesOrders">, prefix: keyof typeof codePreferences) {
+  const collection = prefix === "PV" ? data.salesOrders : prefix === "ORC" ? data.quotes : data.orders;
+  return nextCode(collection, prefix, preferenceNumber(data.settings.preferences, codePreferences[prefix]));
 }
 
 function quoteOrderValues(quote: Quote) {
@@ -2405,7 +2415,7 @@ export function convertQuote(data: Database, quoteId: string): Database {
   const billed = quote.salesOrderId ? {} : quoteOrderValues(quote);
   const order: Order = {
     id: orderId,
-    code: nextCode(data.orders, "OS"),
+    code: nextDocumentCode(data, "OS"),
     clientId: quote.clientId,
     equipmentId: "",
     title: `${assembly ? "Montagem" : "Atendimento"} do ${quote.code}`,
@@ -2488,7 +2498,7 @@ export function saveSalesOrderDraft(data: Database, input: SalesOrderDraftInput,
   const candidate = salesOrderSchema.parse({
     ...input,
     id: existing?.id ?? makeId(),
-    code: existing?.code ?? nextCode(data.salesOrders, "PV"),
+    code: existing?.code ?? nextDocumentCode(data, "PV"),
     status: existing?.status ?? "Em aberto",
     createdAt,
     events: existing?.events ?? [{
@@ -2637,7 +2647,7 @@ export function createServiceOrderFromSalesOrder(data: Database, salesOrderId: s
   const at = new Date().toISOString();
   const order: Order = {
     id: makeId(),
-    code: nextCode(data.orders, "OS"),
+    code: nextDocumentCode(data, "OS"),
     clientId: salesOrder.clientId,
     equipmentId: "",
     title: `Atendimento do pedido de venda ${salesOrder.code}`,

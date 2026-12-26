@@ -1,8 +1,11 @@
 import { useState } from "react";
 import { Plus, Search } from "lucide-react";
 import type { Database } from "./domain";
+import { total } from "./domain";
 import { QuoteTable } from "./QuoteTable";
 import { AssemblyImportPanel } from "./AssemblyImportPanel";
+import { ListTotals } from "./ListTotals";
+import { preferenceToggle } from "./preferences";
 
 export function CommercialProposalsPanel({ data, commit, onCreate, onOpen, onEdit, onGenerateInvoice }: {
   data: Database;
@@ -52,5 +55,7 @@ export function CommercialProposalsPanel({ data, commit, onCreate, onOpen, onEdi
         onClick={() => { setQuery(""); setStatus("Todos"); setPeriodFrom(""); setPeriodTo(""); }}>Limpar</button>}
     </div>
     <QuoteTable data={data} quotes={quotes} presentation="proposal" onOpen={onOpen} onEdit={onEdit} onGenerateInvoice={onGenerateInvoice} />
+    {preferenceToggle(data.settings.preferences, "propostas.exibirTotais") && quotes.length > 0 &&
+      <ListTotals count={quotes.length} amount={quotes.reduce((sum, quote) => sum + total(quote), 0)} />}
   </section>;
 }

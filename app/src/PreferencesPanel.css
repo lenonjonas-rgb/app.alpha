@@ -1,0 +1,70 @@
+.preferences {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.preferences-menu {
+  display: grid;
+  gap: 2px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px;
+  position: sticky;
+  top: 12px;
+}
+.preferences-menu button {
+  text-align: left; border: 0; background: none; padding: 8px 10px; border-radius: 6px; color: var(--graphite); font-size: 13px;
+}
+.preferences-menu button:hover { background: #f3f4f6; }
+.preferences-menu button.active { background: #fbecec; color: var(--red-dark); font-weight: 600; }
+.preferences-content { min-width: 0; }
+.preferences-heading { display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 14px; }
+.preferences-heading h2 { margin: 0; font-size: 18px; }
+.preferences-heading .search-field { flex: 0 1 320px; }
+.preferences-category-title { margin: 4px 0 12px; font-size: 15px; }
+.preferences-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.preferences-card {
+  display: flex; align-items: center; gap: 12px; text-align: left; background: #fff; border: 1px solid var(--line);
+  border-radius: 8px; padding: 14px; color: var(--graphite);
+}
+.preferences-card:hover { border-color: var(--blue); box-shadow: 0 2px 8px rgb(0 0 0 / 6%); }
+.preferences-card > svg:first-child { color: var(--blue); flex: none; }
+.preferences-card span { flex: 1; display: grid; gap: 3px; }
+.preferences-card small { color: var(--muted); font-size: 11px; }
+.preferences-links { margin-top: 22px; }
+.preferences-links h4 { margin: 0 0 8px; font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
+.preferences-links ul { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px 18px; }
+.preferences-links a { color: var(--blue); }
+.preferences-links em { font-size: 10px; color: var(--muted); background: #f0f2f5; padding: 1px 6px; border-radius: 8px; font-style: normal; }
+.preferences-results { display: grid; gap: 6px; }
+.preferences-results button { text-align: left; background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; display: grid; gap: 2px; }
+.preferences-results small { color: var(--muted); }
+.preferences-editor { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 18px; }
+.preferences-editor-head { display: flex; align-items: center; gap: 12px; }
+.preferences-editor-head h2 { margin: 0; font-size: 18px; }
+.preferences-editor-head .text-button { display: inline-flex; align-items: center; gap: 4px; }
+.preferences-hint { font-size: 12px; color: var(--muted); }
+.preferences-section { border: 0; border-top: 1px solid var(--line); padding: 14px 0 4px; margin: 0; display: grid; gap: 10px; }
+.preferences-section legend { font-weight: 600; font-size: 14px; padding: 0 0 6px; }
+.preferences-toggle { display: flex; justify-content: space-between; align-items: center; gap: 16px; font-size: 13px; }
+.preferences-toggle > span:first-child { display: grid; gap: 2px; }
+.preferences-switch { display: inline-flex; align-items: center; gap: 8px; flex: none; position: relative; }
+.preferences-switch input { position: absolute; opacity: 0; width: 38px; height: 22px; margin: 0; cursor: pointer; }
+.preferences-switch i { width: 38px; height: 22px; border-radius: 11px; background: #cfd3d8; position: relative; transition: background .15s; }
+.preferences-switch i::after {
+  content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s;
+}
+.preferences-switch input:checked + i { background: var(--green); }
+.preferences-switch input:checked + i::after { transform: translateX(16px); }
+.preferences-switch input:focus-visible + i { outline: 2px solid var(--blue); outline-offset: 2px; }
+.preferences-switch b { font-weight: 500; font-size: 12px; min-width: 72px; color: var(--muted); }
+.preferences-field { max-width: 640px; }
+.preferences-applied { color: var(--green); font-size: 11px; font-weight: 500; }
+.preferences-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+.topbar-gear { color: var(--graphite); }
+@media (max-width: 860px) {
+  .preferences { grid-template-columns: 1fr; }
+  .preferences-menu { position: static; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+}

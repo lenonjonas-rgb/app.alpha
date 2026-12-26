@@ -10,6 +10,7 @@ import {
 } from "./serviceInvoiceSchema";
 import type { ServiceInvoice } from "./serviceInvoiceSchema";
 import { applyNfseTaxSet } from "./nfseTaxSets";
+import { preferenceNumber, preferenceText, preferenceToggle } from "./preferences";
 import { existingFiscalCode, normalizedFiscalCode } from "./nfseTaxCodes";
 
 const percent = (base: number, rate: number) => Math.round((base * rate) / 100);
@@ -62,11 +63,15 @@ function eventAt(previous?: string) {
 
 export function blankNfse(data: Database, options: { applyDefaultTaxSet?: boolean } = {}): ServiceInvoice {
   const at = new Date().toISOString();
+  const prefs = data.settings.preferences;
+  const rpsSeries = preferenceText(prefs, "nfse.serie").trim().slice(0, 5) || "1";
   const nfse: ServiceInvoice = {
-    id: makeId(), status: "Pendente", rpsNumber: nextRpsNumber(data), rpsSeries: "1", nfseNumber: "", issueDate: localDay(),
+    id: makeId(), status: "Pendente", rpsSeries, nfseNumber: "", issueDate: localDay(),
+    rpsNumber: Math.min(999_999_999, Math.max(nextRpsNumber(data, rpsSeries), Math.trunc(preferenceNumber(prefs, "nfse.proximoRps")))),
     operationNature: "1", recipient: nfseRecipientFromClient(undefined),
-    service: { description: "", amount: 0, taxSetId: "", taxSet: "", nationalCode: "", municipalCode: "", nbs: "", operationIndicator: "", cst: "", classification: "" },
-    taxes: { irRate: 0, issRate: 0, retainIss: false, discountIss: false, retainInss: false, retainFederal: false, ibptRate: 0 },
+    service: { description: preferenceText(prefs, "nfse.descricaoPadrao").trim().slice(0, 2000), amount: 0, taxSetId: "", taxSet: "", nationalCode: "", municipalCode: "", nbs: "", operationIndicator: "", cst: "", classification: "" },
+    taxes: { irRate: 0, issRate: Math.min(100, preferenceNumber(prefs, "nfse.aliquotaIss")), retainIss: preferenceToggle(prefs, "nfse.issRetido"),
+      discountIss: false, retainInss: preferenceToggle(prefs, "nfse.reterInss"), retainFederal: preferenceToggle(prefs, "nfse.reterPcc"), ibptRate: 0 },
     discount: 0, seller: "", commissionRate: 0,
     payment: { terms: "", category: "Prestação de serviços", installments: [] },
     complementary: "", salesOrderId: "", serviceOrderId: "", quoteId: "", contractChargeId: "", invoiceId: "", entryIds: [],

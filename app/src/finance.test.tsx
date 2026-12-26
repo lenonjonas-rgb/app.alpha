@@ -378,7 +378,7 @@ describe("financeiro", () => {
   it("abre em Contas a receber, sem a tela A faturar: as contas são lançadas na OS, no pedido ou na nota", () => {
     const data = fixture();
     const html = renderToStaticMarkup(<FinancePanel data={data} commit={() => {}} onSuccess={() => {}} onOpenOrder={() => {}} />);
-    for (const text of ["Contas a receber", "Contas a pagar", "Faturamentos", "Nova conta a receber"]) expect(html).toContain(text);
+    for (const text of ["Contas a receber", "Contas a pagar", "Faturamentos", "Incluir conta"]) expect(html).toContain(text);
     for (const text of ["A faturar", "Faturar selecionadas", data.orders[0].code]) expect(html).not.toContain(text);
   });
   it("estorna as contas da OS e cancela o faturamento agrupado inteiro", () => {

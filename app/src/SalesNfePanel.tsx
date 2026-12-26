@@ -18,6 +18,8 @@ import {
 } from "./outgoingInvoices";
 import type { OutgoingInvoice } from "./outgoingInvoiceSchema";
 import { nfeDraftFromQuote } from "./quoteInvoices";
+import { ListTotals } from "./ListTotals";
+import { preferenceToggle } from "./preferences";
 import "./NfeEditor.css";
 import "./SalesOrdersPanel.css";
 
@@ -215,6 +217,8 @@ export function SalesNfePanel({ data, commit, initialOrderId, initialServiceOrde
           })}</tbody>
         </table>
         {!rows.length && <p className="nfe-empty">{data.outgoingInvoices.length ? "Nenhuma nota encontrada com esses filtros." : "Nenhuma nota fiscal de saída. Inclua uma nota ou gere a partir de um pedido de venda."}</p>}
+        {preferenceToggle(data.settings.preferences, "nfe.exibirTotais") && rows.length > 0 &&
+          <ListTotals count={rows.length} amount={rows.reduce((sum, nfe) => sum + nfeTotals(nfe).total, 0)} />}
         </div>
       </div>
       <aside className="sales-nfe-aside">

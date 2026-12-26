@@ -60,6 +60,7 @@ import type {
   OrderDetails,
 } from "./domain";
 import { Badge, Empty, Modal } from "./components";
+import { preferenceText, preferenceToggle } from "./preferences";
 import { DropdownMenu } from "./DropdownMenu";
 import { EditorModal } from "./Forms";
 import type { Editor } from "./Forms";
@@ -2633,7 +2634,14 @@ export function OrderPrintable({
     equipmentIds.includes(item.id),
   );
   const config = data.settings.reportSettings;
-  const show = config.sections;
+  const prefs = data.settings.preferences;
+  const show = {
+    ...config.sections,
+    ...(preferenceToggle(prefs, "os.impressao.ocultarCliente") ? { client: false } : {}),
+    ...(preferenceToggle(prefs, "os.impressao.ocultarValores") ? { values: false } : {}),
+  };
+  const signatureLine = preferenceToggle(prefs, "os.impressao.assinatura")
+    ? preferenceText(prefs, "os.impressao.rotuloAssinatura").trim() || "Assinatura do cliente" : "";
   const taskRows = [
     ...(show.client ? [
       ["Cliente", client.name],
@@ -2848,6 +2856,10 @@ export function OrderPrintable({
       ) : (
         <p>Não coletada.</p>
       )}
+      </section>}
+      {signatureLine && <section className="print-signature-line">
+        <p>{"_".repeat(48)}</p>
+        <p>{signatureLine}</p>
       </section>}
     </article>
   );

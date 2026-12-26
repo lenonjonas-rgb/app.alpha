@@ -7,6 +7,7 @@ import { activeBankMatch, banking, importStatement, matchBankSettlement, matchBa
 import { managementCsv, managementReport } from "./financeManagement";
 import { saveFinanceInstallments } from "./financeInstallments";
 import { FinancePanel } from "./FinancePanel";
+import { EntryDetail } from "./FinanceAccountsList";
 
 const today = localDay();
 const adjustment = { interest: 1000, fine: 200, discount: 500, reason: "Acordo com o cliente", confirmedAt: new Date().toISOString() };
@@ -121,8 +122,8 @@ describe("ajustes manuais na baixa", () => {
     const csv = managementCsv(data, managementReport(data, filter));
     expect(csv).toContain('"107,00";"100,00";"10,00";"2,00";"5,00";"Acordo com o cliente"');
     const props = { data, commit: () => {}, onSuccess: () => {}, onOpenOrder: () => {} };
-    const html = renderToStaticMarkup(<FinancePanel {...props} initialTab="Contas a receber" />);
-    expect(html).toContain("Principal liquidado:");
+    const html = renderToStaticMarkup(<EntryDetail data={data} entry={data.finance.entries.find((item) => item.id === "entry")!} today="2024-02-01" receiving fiscal={null} onClose={() => {}} onOpenOrder={() => {}} onSettle={() => {}} onReverse={() => {}} actions={[]} />);
+    expect(html).toContain("Principal liquidado");
     expect(html).toContain(adjustment.reason);
     const report = renderToStaticMarkup(<FinancePanel {...props} initialTab="Relatórios" />);
     expect(report).toContain("Ajustes da baixa");

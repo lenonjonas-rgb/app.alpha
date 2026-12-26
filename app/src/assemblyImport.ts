@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { assemblyServiceId, localDay, makeId, nextCode, shiftDay, supplierEquipmentKey, supplierEquipmentSchema, validateDatabase } from "./domain";
+import { assemblyServiceId, localDay, makeId, nextDocumentCode, shiftDay, supplierEquipmentKey, supplierEquipmentSchema, validateDatabase } from "./domain";
 import type { Database, EquipmentModel, EquipmentSelection, Line, Quote } from "./domain";
 import { findOrCreateBrand, proposalSearchKey, selectEquipmentModel } from "./equipmentCatalogData";
 import { detectEquipmentCategory } from "./equipmentCategories";
@@ -288,7 +288,7 @@ export function saveAssemblyImport(data: Database, input: {
     throw new Error("Selecione o cliente que receberá a montagem.");
   const date = localDay();
   const quote: Quote = {
-    id: input.quoteId, code: nextCode(data.quotes, "ORC"), clientId, date, expires: shiftDay(date, 15),
+    id: input.quoteId, code: nextDocumentCode(data, "ORC"), clientId, date, expires: shiftDay(date, 15),
     status: "Rascunho", items: [...items.values()], discount: 0, notes: "", orderId: "", salesOrderId: "",
     equipmentModels: [...selections.values()],
     ...(assemblyClientId !== clientId ? { assemblyClientId } : {}),

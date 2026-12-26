@@ -19,7 +19,9 @@ import {
   Copy,
   FileText,
   LayoutList,
+  Mail,
   Menu,
+  MessageCircle,
   MoreVertical,
   Package,
   Pencil,
@@ -58,6 +60,7 @@ import {
   displayDate,
   getOrderDetails,
   orderBillingDetails,
+  orderValues,
   orderServiceAddress,
   splitAssemblySelections,
   replicateOrder,
@@ -98,6 +101,9 @@ import { apkViewKey, quoteApprovalActor, roleLabels, switchPortalUrl } from "./u
 import type { CompanyRole } from "./userAccess";
 import { formatCnpj, isValidCnpj, lookupCompanyByCnpj, normalizeCnpj } from "./cnpj";
 import type { CompanyRegistration } from "./cnpj";
+import { financeTabFromHash } from "./financeTabs";
+import { preferenceToggle } from "./preferences";
+import { documentMailto, documentWhatsapp } from "./documentMessages";
 import "./App.css";
 
 const ReportsPanel = lazy(() =>
@@ -108,6 +114,9 @@ const FinancePanel = lazy(() =>
 );
 const SalesPanel = lazy(() =>
   import("./SalesPanel").then((module) => ({ default: module.SalesPanel })),
+);
+const PreferencesPanel = lazy(() =>
+  import("./PreferencesPanel").then((module) => ({ default: module.PreferencesPanel })),
 );
 
 type View =
@@ -121,12 +130,14 @@ type View =
   | "reports"
   | "finance"
   | "questionnaires"
-  | "settings";
+  | "settings"
+  | "preferences";
 const navigation: {
   id: View;
   label: string;
   icon: LucideIcon;
   group: string;
+  hidden?: boolean;
 }[] = [
   { id: "agenda", label: "Agenda", icon: CalendarDays, group: "Operação" },
   {
@@ -149,7 +160,13 @@ const navigation: {
   { id: "finance", label: "Financeiro", icon: ArrowRightLeft, group: "Financeiro" },
   { id: "reports", label: "Relatórios", icon: BarChart3, group: "Administração" },
   { id: "settings", label: "Configurações", icon: Settings, group: "Administração" },
+  { id: "preferences", label: "Preferências", icon: Settings, group: "Administração", hidden: true },
 ];
+const visibleNavigation = navigation.filter((item) => !item.hidden);
+const hashSegment = (section: string) => {
+  const [current, value] = location.hash.slice(1).split("/");
+  return current === section && value ? decodeURIComponent(value) : undefined;
+};
 const editorDraftKey = (scope: string) =>
   `alpha-tec.active-editor.v1.${scope}`;
 const editorKinds: FormKind[] = [
@@ -368,6 +385,10 @@ export default function App() {
   useEffect(() => {
     document.title = `${data?.settings.company ?? "Alpha Tec"} | ${navigation.find((item) => item.id === view)?.label}`;
   }, [view, data?.settings.company]);
+  const darkTheme = preferenceToggle(data?.settings.preferences, "sistema.temaEscuro");
+  useEffect(() => {
+    document.documentElement.dataset.theme = darkTheme ? "dark" : "";
+  }, [darkTheme]);
   useEffect(() => {
     if (!notice) return;
     const timeout = setTimeout(() => setNotice(""), 4500);
@@ -615,6 +636,8 @@ export default function App() {
     const pending = pendingBillingValues(database, item);
     const billable = item.status === "Finalizada" && !getOrderDetails(item).archived && pending.products + pending.services > 0;
     const billingHint = item.status !== "Finalizada" ? "finalize a OS" : billable ? undefined : "sem valores";
+    const client = database.clients.find((record) => record.id === item.clientId);
+    const message = { kind: "os" as const, client, code: item.code, date: item.date, amount: orderValues(details).total };
     return [
       { label: "Abrir OS completa", icon: FileText, onSelect: () => openFullOrder(item.id) },
       { label: "Editar", icon: Pencil, onSelect: () => openEditor("order", item.id) },
@@ -633,7 +656,10 @@ export default function App() {
       { label: "Imprimir para técnico", icon: Printer, hint: "sem valores", onSelect: () => printOrder(item.id, true) },
       { label: "Clonar", icon: Copy, onSelect: () => cloneOrder(item) },
       { label: "Imprimir etiqueta", icon: Printer, disabled: true, hint: "em breve", onSelect: () => undefined },
-      { label: "Enviar por e-mail", icon: FileText, disabled: true, hint: "em breve", onSelect: () => undefined },
+      { label: "Enviar por e-mail", icon: Mail, disabled: !client?.email, hint: client?.email ? undefined : "cliente sem e-mail",
+        onSelect: () => { location.href = documentMailto(database, message); } },
+      { label: "Enviar por WhatsApp", icon: MessageCircle, disabled: !client?.phone, hint: client?.phone ? undefined : "cliente sem telefone",
+        onSelect: () => { window.open(documentWhatsapp(database, message), "_blank", "noopener"); } },
       ...(Object.entries(orderSituationGroups) as [OrderStatus, readonly OrderSituation[]][]).flatMap(([group, situations]) =>
         situations.filter((situation) => situation !== current).map((situation, position) => ({
           label: situation, section: position === 0 ? `Mudar situação · ${group}` : undefined,
@@ -822,7 +848,7 @@ export default function App() {
           {database.settings.company}
           <small>Assistência técnica</small>
         </div>
-        <GroupedNavigation key={view} items={navigation} value={view}
+        <GroupedNavigation key={view} items={visibleNavigation} value={view}
           onNavigate={navigate} orderCount={activeOrders.length} />
         <div className="sidebar-bottom">
           <div className="local-status">
@@ -902,6 +928,10 @@ export default function App() {
                 year: "numeric",
               })}
             </span>
+            <button type="button" className={`icon-button topbar-gear${view === "preferences" ? " active" : ""}`}
+              title="Preferências" aria-label="Preferências" onClick={() => navigate("preferences")}>
+              <Settings size={19} />
+            </button>
             <span className="profile-avatar small">AT</span>
           </div>
         </header>
@@ -910,7 +940,9 @@ export default function App() {
             <div>
               <div className="eyebrow">
                 ALPHA TEC /{" "}
-                {view === "settings"
+                {view === "preferences"
+                  ? "SISTEMA / PREFERÊNCIAS"
+                  : view === "settings"
                   ? "EMPRESA"
                   : view === "reports"
                     ? "GESTÃO / RELATÓRIOS"
@@ -939,7 +971,7 @@ export default function App() {
                               : database.settings.company}
               </p>
             </div>
-            {view !== "settings" && view !== "reports" && view !== "questionnaires" && view !== "finance" && view !== "sales" && view !== "equipment" &&
+            {view !== "settings" && view !== "preferences" && view !== "reports" && view !== "questionnaires" && view !== "finance" && view !== "sales" && view !== "equipment" &&
               (view !== "stock" || stockTab === "products" || stockTab === "services") && (
               <button
                 className="button primary"
@@ -1006,7 +1038,7 @@ export default function App() {
               ))}
             </section>
           )}
-          {view !== "settings" && view !== "reports" && view !== "questionnaires" && view !== "finance" && view !== "sales" && (
+          {view !== "settings" && view !== "preferences" && view !== "reports" && view !== "questionnaires" && view !== "finance" && view !== "sales" && (
             <section className="module-section">
               <div className="module-toolbar">
                 <label className="search-field">
@@ -1720,6 +1752,10 @@ export default function App() {
                                     : database.inventory!.locations.length
                             : orders.length}{" "}
                     registros
+                    {view === "quotes" && preferenceToggle(database.settings.preferences, "propostas.exibirTotais") &&
+                      <> · Total {currency(quotes.reduce((sum, item) => sum + total(item), 0))}</>}
+                    {view === "orders" && preferenceToggle(database.settings.preferences, "os.exibirTotais") &&
+                      <> · Total {currency(orders.reduce((sum, item) => sum + orderValues(orderBillingDetails(database, item)).total, 0))}</>}
                   </span>
                   <span>Alpha Tec</span>
                 </div>
@@ -1824,7 +1860,7 @@ export default function App() {
           {view === "finance" && <Suspense fallback={<p role="status">Carregando financeiro…</p>}>
             <FinancePanel data={database} commit={commit} onSuccess={setNotice} onOpenOrder={openFullOrder}
               approvalActor={{ userId: cloud.userId, name: cloud.email, role: cloud.role }}
-              initialTab={location.hash === "#finance/fiscal" ? "Fiscal" : undefined} />
+              initialTab={financeTabFromHash(location.hash)} />
           </Suspense>}
           {view === "sales" && <Suspense fallback={<p role="status">Carregando vendas…</p>}>
             <SalesPanel key={salesStart?.nonce ?? "sales"} data={database} commit={commit} onOpenServiceOrder={openFullOrder}
@@ -1842,9 +1878,14 @@ export default function App() {
               onError={setError}
               cloud={cloud.enabled}
               role={cloud.role}
+              initialCategory={hashSegment("settings")}
               onOpenFiscal={() => { location.hash = "finance/fiscal"; }}
             />
           )}
+          {view === "preferences" && <Suspense fallback={<p role="status">Carregando preferências…</p>}>
+            <PreferencesPanel data={database} commit={commit} onSuccess={setNotice}
+              initialCategory={hashSegment("preferences")} canEdit={!cloud.enabled || cloud.role === "owner"} />
+          </Suspense>}
         </main>
         <footer className="workspace-footer">
           <span>ALPHA TEC</span>
@@ -2164,6 +2205,14 @@ function QuoteDetail({
 }) {
   const client = data.clients.find((item) => item.id === quote.clientId)!;
   const salesOrder = data.salesOrders.find((item) => item.id === quote.salesOrderId);
+  const prefs = data.settings.preferences;
+  const print = {
+    number: preferenceToggle(prefs, "propostas.impressao.numeroItem"),
+    quantity: preferenceToggle(prefs, "propostas.impressao.quantidades"),
+    values: preferenceToggle(prefs, "propostas.impressao.valores"),
+    totals: preferenceToggle(prefs, "propostas.impressao.totais"),
+    signature: preferenceToggle(prefs, "propostas.impressao.assinatura"),
+  };
   return (
     <Modal title={quote.code} wide onClose={onClose}>
       <div className="modal-body document-body">
@@ -2198,25 +2247,27 @@ function QuoteDetail({
           <table className="document-table">
             <thead>
               <tr>
+                {print.number && <th>Nº</th>}
                 <th>Descrição</th>
-                <th>Qtd.</th>
-                <th>Unitário</th>
-                <th>Total</th>
+                {print.quantity && <th>Qtd.</th>}
+                {print.values && <th>Unitário</th>}
+                {print.values && <th>Total</th>}
               </tr>
             </thead>
             <tbody>
-              {quote.items.map((item) => (
+              {quote.items.map((item, index) => (
                 <tr key={item.id}>
+                  {print.number && <td>{index + 1}</td>}
                   <td>{item.name}</td>
-                  <td>{item.quantity}</td>
-                  <td>{currency(item.price)}</td>
-                  <td>{currency(Math.round(item.quantity * item.price))}</td>
+                  {print.quantity && <td>{item.quantity}</td>}
+                  {print.values && <td>{currency(item.price)}</td>}
+                  {print.values && <td>{currency(Math.round(item.quantity * item.price))}</td>}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-        <div className="document-total">
+        {print.totals && <div className="document-total">
           <span>
             Subtotal <b>{currency(subtotal(quote.items))}</b>
           </span>
@@ -2226,7 +2277,7 @@ function QuoteDetail({
           <strong>
             Total <b>{currency(total(quote))}</b>
           </strong>
-        </div>
+        </div>}
         <EquipmentSelectionSummary value={splitAssemblySelections(quote.items, quote.equipmentModels).visible} />
         {quote.approval && (
           <p className="approval-record" role="note">
@@ -2242,6 +2293,11 @@ function QuoteDetail({
         {salesOrder && <p className="approval-record" role="note">Pedido de venda vinculado: <strong>{salesOrder.code}</strong></p>}
         <h3>Condições e observações</h3>
         <p className="preserve-lines">{quote.notes || "Não informadas."}</p>
+        {print.signature && <section className="print-signature-line">
+          <p>Data da aprovação: ____/____/________</p>
+          <p>{"_".repeat(48)}</p>
+          <p>Assinatura do cliente</p>
+        </section>}
         {!quote.orderId && (
           <div className="document-controls">
             <label className="field">
@@ -2266,6 +2322,8 @@ function QuoteDetail({
       <footer className="modal-footer document-controls">
         <DropdownMenu actions={[
           { label: "Imprimir", icon: Printer, onSelect: () => window.print() },
+          { label: "Enviar por e-mail", icon: Mail, disabled: !client.email, hint: client.email ? undefined : "cliente sem e-mail",
+            onSelect: () => { location.href = documentMailto(data, { kind: "propostas", client, code: quote.code, date: quote.date, amount: total(quote) }); } },
           ...quoteInvoiceActions(data, quote, onGenerateInvoice).map((action, index) => ({ ...action, separatorBefore: index === 0 })),
         ]} />
         {!quote.orderId && quote.status !== "Aprovado" && (
@@ -2306,6 +2364,7 @@ function SettingsPanel({
   onError,
   cloud = false,
   role = null,
+  initialCategory,
   onOpenFiscal,
 }: {
   data: Database;
@@ -2314,9 +2373,11 @@ function SettingsPanel({
   onError: (text: string) => void;
   cloud?: boolean;
   role?: CompanyRole | null;
+  initialCategory?: string;
   onOpenFiscal: () => void;
 }) {
-  const [category, setCategory] = useState("empresa");
+  const [category, setCategory] = useState(
+    ["empresa", "acesso", "atendimento", "relatorios", "fiscal", "dados"].includes(initialCategory ?? "") ? initialCategory! : "empresa");
   const [logo, setLogo] = useState(data.settings.logo);
   const [logoLoading, setLogoLoading] = useState(false);
   const [companyCnpj, setCompanyCnpj] = useState(data.settings.cnpj);

@@ -31,6 +31,9 @@ import type { DropdownAction } from "./DropdownMenu";
 import { SalesOrderPrintModal } from "./SalesOrderPrint";
 import { SalesOrderImportModal } from "./SalesOrderImportModal";
 import type { SalesOrderPrintVariant } from "./SalesOrderPrint";
+import { preferenceText, preferenceToggle } from "./preferences";
+import { ListTotals } from "./ListTotals";
+import { documentMailto, documentWhatsapp } from "./documentMessages";
 
 type FiscalKind = "nfe" | "nfse";
 type BillingDialog = {
@@ -70,7 +73,7 @@ function blankDraft(data: Database): SalesOrderDraftInput {
     shippingCost: 0,
     otherExpenses: 0,
     discount: 0,
-    notes: "",
+    notes: preferenceText(data.settings.preferences, "vendas.observacaoPadrao"),
     internalNotes: "",
     items: [blankItem()],
   };
@@ -192,6 +195,8 @@ export function SalesOrdersPanel({ data, commit, onIssueFiscal, onCreateNfe, onO
     setError("");
     setSaving(true);
     try {
+      if (preferenceToggle(data.settings.preferences, "vendas.vendedorObrigatorio") && !draft.seller.trim())
+        throw new Error("Informe o vendedor: ele é obrigatório nas preferências de vendas.");
       commit((current) => saveSalesOrderDraft(current, draft, editingId || undefined));
       setFormOpen(false);
       setCreatedServiceOrderId("");
@@ -301,6 +306,8 @@ export function SalesOrdersPanel({ data, commit, onIssueFiscal, onCreateNfe, onO
 
   function orderActions(order: SalesOrder): DropdownAction[] {
     const cancelled = order.status === "Cancelado";
+    const client = data.clients.find((item) => item.id === order.clientId);
+    const message = { kind: "vendas" as const, client, code: order.code, date: order.date, amount: salesOrderTotal(order) };
     const stockPosted = salesOrderStockPosted(order);
     const invoices = salesOrderInvoices(data, order.id);
     const hasProducts = order.items.some((item) => item.kind === "produto");
@@ -348,8 +355,10 @@ export function SalesOrdersPanel({ data, commit, onIssueFiscal, onCreateNfe, onO
       soon("Imprimir etiqueta de envio", Tag),
       soon("Imprimir carnê", Printer),
       soon("Relatório de produção", ClipboardList),
-      soon("Enviar por e-mail", Mail, { separatorBefore: true }),
-      soon("Enviar por WhatsApp", MessageCircle),
+      { label: "Enviar por e-mail", icon: Mail, separatorBefore: true, disabled: !client?.email, hint: client?.email ? undefined : "cliente sem e-mail",
+        onSelect: () => { location.href = documentMailto(data, message); } },
+      { label: "Enviar por WhatsApp", icon: MessageCircle, disabled: !client?.phone, hint: client?.phone ? undefined : "cliente sem telefone",
+        onSelect: () => { window.open(documentWhatsapp(data, message), "_blank", "noopener"); } },
       soon("Emitir boletos", Wallet),
       ...statusActions,
     ];
@@ -414,6 +423,8 @@ export function SalesOrdersPanel({ data, commit, onIssueFiscal, onCreateNfe, onO
         })}</tbody>
       </table>
       {!orders.length && <Empty title="Nenhum pedido de venda encontrado" />}
+      {preferenceToggle(data.settings.preferences, "vendas.exibirTotais") && orders.length > 0 &&
+        <ListTotals count={orders.length} amount={orders.reduce((sum, order) => sum + salesOrderTotal(order), 0)} />}
     </div>
     {formOpen && <Modal title={editingId ? `${editable ? "Editar" : "Visualizar"} pedido ${currentOrder?.code ?? ""}` : "Novo pedido de venda"} onClose={() => setFormOpen(false)} wide>
       <form className="sales-order-form" onSubmit={save}>

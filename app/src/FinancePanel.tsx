@@ -5,7 +5,7 @@ import { Empty, Modal } from "./components";
 import { DropdownMenu } from "./DropdownMenu";
 import { currency, displayDate, localDay, makeId } from "./domain";
 import type { Database } from "./domain";
-import { cancelFinanceEntry, entryBalance, entryStatus, reverseSettlement, saveBankAccount, saveFinanceEntry, settleFinanceEntry } from "./finance";
+import { cancelFinanceEntry, entryBalance, saveBankAccount, saveFinanceEntry, settleFinanceEntry } from "./finance";
 import type { BankAccount, FinanceEntry } from "./financeSchema";
 import { bankAccountSchema, settlementCashAmount } from "./financeSchema";
 import { downloadFile, errorMessage } from "./useDatabase";
@@ -18,28 +18,28 @@ import { financeCancellationSchema, financeFiscalLinksSchema } from "./financeFi
 import { FinanceFiscalStatus } from "./FinanceFiscalStatus";
 import type { z } from "zod";
 import { FinanceClassificationFields, FinanceManagementPanel } from "./FinanceManagementPanel";
-import type { ManagementTab } from "./FinanceManagementPanel";
 import type { CompanyRole } from "./userAccess";
-import { classifyFinanceEntry, financeManagement } from "./financeManagement";
+import { classifyFinanceEntry } from "./financeManagement";
 import { BankReconciliationPanel } from "./BankReconciliationPanel";
 import { FinanceTransfersPanel } from "./FinanceTransfersPanel";
 import { previewFinanceInstallments, saveFinanceInstallments } from "./financeInstallments";
 import { FinanceRecurrencesPanel } from "./FinanceRecurrencesPanel";
 import { PurchasingPanel } from "./PurchasingPanel";
 import { FinanceCashStatementPanel, FinanceCustomerStatementPanel } from "./FinanceStatementsPanel";
-import { filterFinanceEntries, financeEntriesCsv } from "./financeStatements";
-import type { FinanceEntryFilter } from "./financeStatements";
+import { financeEntriesCsv } from "./financeStatements";
 import { FinanceEntryDetailsFields } from "./FinanceEntryDetailsFields";
 import { readFinanceEntryDetails } from "./financeEntryDetails";
-import { formatPercent } from "./financePercent";
 import { CommissionsPanel } from "./CommissionsPanel";
 import { CashSessionsPanel } from "./CashSessionsPanel";
+import { FinanceAccountsList } from "./FinanceAccountsList";
+import { financeTabSlugs } from "./financeTabs";
+import type { FinanceTab } from "./financeTabs";
+import { defaultSettlementDate, lateCharges } from "./financeAccountsView";
 
-type Tab = ManagementTab | "Compras e fornecedores" | "Recorrências" | "Transferências" | "Conciliação bancária" | "Contas a receber" | "Contas a pagar" | "Bancos" | "Caixas e bancos" | "Controle de caixa" | "Ficha financeira" | "Comissões" | "Faturamentos" | "Fiscal" | "Remessas" | "Serviços externos";
+type Tab = FinanceTab;
 type Editor = { kind: "bank"; account?: BankAccount } | { kind: "entry"; direction: FinanceEntry["kind"] } |
   { kind: "settlement"; entry: FinanceEntry } | { kind: "classification"; entry: FinanceEntry };
-type Commit = (update: Database | ((current: Database) => Database)) => void;
-const financeStatuses: FinanceEntryFilter["status"][] = ["Todas", "Em aberto", "Atrasada", "Parcial", "Recebida", "Paga", "Compensada", "Cancelada"];
+type Commit = (update: Database | ((current: Database) => Database)) => void | Promise<void>;
 const tabGroups: { label: string; tabs: Tab[] }[] = [
   { label: "Gestão financeira", tabs: ["Caixas e bancos", "Contas a pagar", "Contas a receber", "Remessas", "Ficha financeira", "Comissões", "Controle de caixa", "Faturamentos"] },
   { label: "Bancos e operações", tabs: ["Bancos", "Transferências", "Conciliação bancária", "Compras e fornecedores", "Recorrências"] },
@@ -53,12 +53,6 @@ export function FinancePanel({ data, commit, onSuccess, onOpenOrder, initialTab,
 }) {
   const [tab, setTab] = useState<Tab>(initialTab ?? "Contas a receber");
   const [editor, setEditor] = useState<Editor | null>(null);
-  const [query, setQuery] = useState("");
-  const [status, setStatus] = useState<FinanceEntryFilter["status"]>("Todas");
-  const [dueFrom, setDueFrom] = useState("");
-  const [dueThrough, setDueThrough] = useState("");
-  const [entryAccountId, setEntryAccountId] = useState("");
-  const [entryCategoryId, setEntryCategoryId] = useState("");
   const [error, setError] = useState("");
   const [initialFiscalView, setInitialFiscalView] = useState<"issue" | undefined>();
   const [fiscalLinks, setFiscalLinks] = useState<z.infer<typeof financeFiscalLinksSchema> | null>(null);
@@ -68,30 +62,17 @@ export function FinancePanel({ data, commit, onSuccess, onOpenOrder, initialTab,
   const linked = (id: string) => currentLinks?.entries.find((item) => item.entryId === id);
   const direction = tab === "Contas a pagar" ? "Pagar" : "Receber";
   const today = localDay();
-  const management = financeManagement(data);
   const outstanding = (kind: FinanceEntry["kind"]) => data.finance.entries.filter((item) => item.kind === kind && !item.canceled).reduce((sum, item) => sum + entryBalance(item), 0);
-  let entries: FinanceEntry[] = [];
-  let entriesError = "";
-  try {
-    entries = filterFinanceEntries(data, { kind: direction, query, status, from: dueFrom, through: dueThrough,
-      accountId: entryAccountId, categoryId: entryCategoryId }, today);
-  } catch (cause) { entriesError = errorMessage(cause); }
-  function act(update: (current: Database) => Database, message: string) {
-    try { commit(update); setError(""); onSuccess(message); }
-    catch (cause) { setError(errorMessage(cause)); }
-  }
   function open(next: Editor) { setError(""); setEditor(next); }
   function navigate(next: Tab) {
     if (next !== "Fiscal") setInitialFiscalView(undefined);
     setTab(next);
     setError("");
-    if (next === "Contas a receber" || next === "Contas a pagar") {
-      setStatus("Todas"); setEntryCategoryId("");
-    }
+    const slug = Object.entries(financeTabSlugs).find(([, item]) => item === next)?.[0];
+    if (slug) history.replaceState(null, "", `#finance/${slug}`);
   }
-  function exportEntries() {
+  function exportEntries(entries: FinanceEntry[]) {
     try {
-      if (entriesError) throw new Error(entriesError);
       downloadFile(`contas-a-${direction.toLocaleLowerCase("pt-BR")}.csv`, financeEntriesCsv(data, entries, today), "text/csv;charset=utf-8");
       setError("");
     } catch (cause) { setError(errorMessage(cause)); }
@@ -128,7 +109,8 @@ export function FinancePanel({ data, commit, onSuccess, onOpenOrder, initialTab,
   }
   return <section className="finance-panel">
     {error && <p className="error-message" role="alert">{error}</p>}
-    {tab !== "Fiscal" && tab !== "Caixas e bancos" && tab !== "Ficha financeira" && tab !== "Comissões" && tab !== "Controle de caixa" && tab !== "Serviços externos" && <div className="finance-metrics">
+    {tab !== "Fiscal" && tab !== "Caixas e bancos" && tab !== "Ficha financeira" && tab !== "Comissões" && tab !== "Controle de caixa" && tab !== "Serviços externos" &&
+      tab !== "Contas a receber" && tab !== "Contas a pagar" && <div className="finance-metrics">
       <div><small>A receber em aberto</small><strong>{currency(outstanding("Receber"))}</strong></div>
       <div><small>A pagar em aberto</small><strong>{currency(outstanding("Pagar"))}</strong></div>
     </div>}
@@ -137,13 +119,14 @@ export function FinancePanel({ data, commit, onSuccess, onOpenOrder, initialTab,
         accessibleLabel={`Seções: ${group.label}`} active={group.tabs.includes(tab)}
         actions={group.tabs.map((item) => ({ label: item === "Remessas" ? "Remessas e retornos" : item,
           current: tab === item, onSelect: () => navigate(item) }))} />)}</nav>
-    {tab !== "Fiscal" && tab !== "Caixas e bancos" && tab !== "Ficha financeira" && tab !== "Comissões" && tab !== "Controle de caixa" && tab !== "Serviços externos" && <>
+    {tab !== "Fiscal" && tab !== "Caixas e bancos" && tab !== "Ficha financeira" && tab !== "Comissões" && tab !== "Controle de caixa" && tab !== "Serviços externos" && <details className="finance-notes">
+      <summary>Vínculos fiscais e remessas{currentLinks && ` · consultado em ${currentLinks.checkedAt}`}</summary>
       <p>O faturamento prepara contas internas; autorização fiscal é consultada na aba Fiscal. Boleto/Pix não são registrados automaticamente no banco.</p>
       <p>Vínculos fiscais/bancários são consultados no backend, não fazem parte do backup JSON. Atualize após emitir, consultar ou gerar remessa. Homologação não é emissão válida em produção.</p>
       <button className="button secondary" disabled={!fiscalConfigured || fiscalBusy} onClick={() => void refreshLinks()}>Atualizar vínculos fiscais e remessas</button>
       {currentLinks && <p>Consulta do backend: {currentLinks.checkedAt}. Não é consulta em tempo real ao fisco/banco.</p>}
       {!fiscalConfigured && <p>Backend fiscal não conectado. Cancelamentos de contas vinculadas a faturamentos da empresa exigem conexão. Contas manuais sem faturamento e a base demo local mantêm o fluxo interno.</p>}
-    </>}
+    </details>}
     {(tab === "Painel gerencial" || tab === "Fluxo de caixa" || tab === "Relatórios" || tab === "Cadastros gerenciais") &&
       <FinanceManagementPanel data={data} tab={tab} commit={commit} onSuccess={onSuccess} />}
     {tab === "Caixas e bancos" && <FinanceCashStatementPanel data={data} onNavigate={navigate}
@@ -174,84 +157,11 @@ export function FinancePanel({ data, commit, onSuccess, onOpenOrder, initialTab,
         <button type="button" className="button secondary" onClick={() => navigate("Remessas")}>Ver remessas e retornos</button>
       </div>
     </section>}
-    {(tab === "Contas a receber" || tab === "Contas a pagar") && <>
-      <div className="section-heading">
-        <div><h2>Contas a {direction.toLocaleLowerCase("pt-BR")}</h2><p>Acompanhe vencimentos, baixas e classificações.</p></div>
-        <button className="button primary" onClick={() => open({ kind: "entry", direction })}><Plus size={17} />Nova conta a {direction.toLowerCase()}</button>
-      </div>
-      <div className="finance-entry-filters">
-        <label className="field">Buscar conta<input type="search" maxLength={1000} value={query} onChange={(event) => setQuery(event.target.value)} /></label>
-        <label className="field">Situação<select value={status} onChange={(event) => {
-          const value = financeStatuses.find((item) => item === event.target.value);
-          if (value) setStatus(value);
-        }}>
-          {financeStatuses.filter((item) => direction === "Receber" ? item !== "Paga" && item !== "Compensada" : item !== "Recebida")
-            .map((item) => <option key={item}>{item}</option>)}
-        </select></label>
-        <label className="field">Vencimento de<input type="date" value={dueFrom} onChange={(event) => setDueFrom(event.target.value)} /></label>
-        <label className="field">Vencimento até<input type="date" value={dueThrough} onChange={(event) => setDueThrough(event.target.value)} /></label>
-        <label className="field">Conta financeira<select value={entryAccountId} onChange={(event) => setEntryAccountId(event.target.value)}>
-          <option value="">Todas</option>{data.finance.accounts.map((account) =>
-            <option key={account.id} value={account.id}>{account.name}{!account.active && " (inativa)"}</option>)}
-        </select></label>
-        <label className="field">Categoria<select value={entryCategoryId} onChange={(event) => setEntryCategoryId(event.target.value)}>
-          <option value="">Todas</option>{management.categories.filter((category) => category.kind === direction).map((category) =>
-            <option key={category.id} value={category.id}>{category.name}{!category.active && " (inativa)"}</option>)}
-        </select></label>
-        <button type="button" className="button secondary" onClick={() => {
-          setQuery(""); setStatus("Todas"); setDueFrom(""); setDueThrough(""); setEntryAccountId(""); setEntryCategoryId("");
-        }}>Limpar filtros</button>
-        <button type="button" className="button secondary" disabled={Boolean(entriesError)} onClick={exportEntries}>Exportar contas CSV</button>
-      </div>
-      {entriesError && <p className="error-message" role="alert">{entriesError}</p>}
-      <div className="finance-table"><table><thead><tr><th>{direction === "Receber" ? "Cliente" : "Favorecido"}</th><th>Descrição</th><th>Banco / pagamento</th><th>Vencimento</th><th>Valor</th><th>Saldo</th><th>Situação</th><th>Ações</th></tr></thead>
-        <tbody>{entries.map((entry) => <tr key={entry.id}>
-          <td>{entry.party}</td><td>{entry.description}
-            {entry.details && <small className="finance-classification">Competência: {displayDate(entry.details.competenceOn)}
-              {entry.details.documentNumber && ` · Documento: ${entry.details.documentNumber}`}
-              {entry.details.seller && ` · Vendedor: ${entry.details.seller}`}
-              <br />Juros mensal informativo: {formatPercent(entry.details.monthlyInterestBasisPoints)}% ·
-              Multa informativa: {formatPercent(entry.details.lateFineBasisPoints)}%</small>}
-            {entry.purchaseId && <small className="finance-classification">Pedido de compra: {entry.purchaseId}</small>}
-            {entry.purchaseReturnCreditId && <small className="finance-classification">Crédito de devolução de compra: {entry.purchaseReturnCreditId}</small>}
-            {entry.recurrence && <small className="finance-classification">Recorrência: {entry.recurrence.id} · Mês {entry.recurrence.period}</small>}
-            {entry.installment && <details><summary>Parcela {entry.installment.number}/{entry.installment.count}</summary>
-              <p>Grupo: {entry.installment.planId}<br />Total original: {currency(entry.installment.total)}.
-                Cada parcela possui baixa e cancelamento independentes.</p>
-            </details>}
-            <small className="finance-classification">
-            {management.categories.find((item) => item.id === management.classifications.find((item) => item.entryId === entry.id)?.categoryId)?.name ?? "Sem categoria"} ·{" "}
-            {management.costCenters.find((item) => item.id === management.classifications.find((item) => item.entryId === entry.id)?.costCenterId)?.name ?? "Sem centro de custo"}
-          </small></td>
-          <td>{data.finance.accounts.find((account) => account.id === entry.accountId)?.name}<br />{entry.paymentMethod}</td>
-          <td>{displayDate(entry.dueOn)}</td><td>{currency(entry.amount)}{entry.retention && <small><br />Retenções: {currency(entry.retention.withheld)}<br />Líquido: {currency(entry.retention.net)}<br />IRRF {currency(entry.retention.irrf)} · INSS {currency(entry.retention.inss)} · CSLL {currency(entry.retention.csll)}</small>}</td><td>{entry.canceled ? "—" : currency(entryBalance(entry))}</td><td>{entryStatus(entry, today)}
-            {entryStatus(entry, today) === "Atrasada" && entry.settlements.some((item) => !item.reversed) && <small className="finance-classification">Com baixa parcial</small>}
-            <FinanceFiscalStatus link={linked(entry.id)} /></td>
-          <td><div className="finance-actions">
-            {!entry.canceled && entryBalance(entry) > 0 && <button className="button secondary" onClick={() => open({ kind: "settlement", entry })}>Dar baixa</button>}
-            <DropdownMenu accessibleLabel={`Mais ações: ${entry.description}`} actions={[
-              { label: "Classificar", onSelect: () => open({ kind: "classification", entry }) },
-              ...(!entry.canceled ? [{ label: "Cancelar conta", danger: true,
-                disabled: fiscalBusy || linked(entry.id)?.cancellationAllowed === false,
-                onSelect: () => void cancel(entry) }] : []),
-            ]} />
-          </div>
-            {!!entry.purchaseReturnOffsets?.length && <details><summary>Abatimentos por devolução</summary>
-              {entry.purchaseReturnOffsets.map((offset) => <p key={offset.returnId}>Devolução {offset.returnId} · {currency(offset.amount)}</p>)}
-            </details>}
-            {!!entry.settlements.length && <details><summary>Baixas ({entry.settlements.length})</summary>{entry.settlements.map((settlement) =>
-              <div key={settlement.id}>{displayDate(settlement.date)} · {currency(settlementCashAmount(settlement))} · {data.finance.accounts.find((account) => account.id === settlement.accountId)?.name}
-                {settlement.adjustment && <p>Principal liquidado: {currency(settlement.amount)} · Juros: {currency(settlement.adjustment.interest)} ·
-                  Multa: {currency(settlement.adjustment.fine)} · Desconto: {currency(settlement.adjustment.discount)}<br />
-                  Motivo: {settlement.adjustment.reason} · Confirmado em {settlement.adjustment.confirmedAt}</p>}
-                {settlement.reversed ? <span> · Estornada</span> : <button className="text-button" onClick={() => {
-                  if (window.confirm("Estornar esta baixa e reabrir o saldo correspondente?")) act((current) => reverseSettlement(current, entry.id, settlement.id), "Baixa estornada.");
-                }}>Estornar</button>}
-              </div>)}</details>}
-          </td>
-        </tr>)}</tbody></table></div>
-      {!entries.length && !entriesError && <Empty title="Nenhuma conta encontrada" />}
-    </>}
+    {(tab === "Contas a receber" || tab === "Contas a pagar") && <FinanceAccountsList key={direction} data={data} direction={direction}
+      today={today} commit={commit} onSuccess={onSuccess} busy={fiscalBusy} onOpenOrder={onOpenOrder}
+      onCreate={() => open({ kind: "entry", direction })} onSettle={(entry) => open({ kind: "settlement", entry })}
+      onClassify={(entry) => open({ kind: "classification", entry })} onCancel={(entry) => void cancel(entry)}
+      onNavigate={navigate} onExport={exportEntries} fiscalStatus={(entry) => <FinanceFiscalStatus link={linked(entry.id)} />} />}
     {tab === "Bancos" && <>
       <div className="section-heading"><h2>Bancos de recebimento e pagamento</h2><button className="button primary" onClick={() => open({ kind: "bank" })}><Plus size={17} />Cadastrar banco</button></div>
       <div className="finance-table"><table><thead><tr><th>Nome</th><th>Instituição</th><th>Agência</th><th>Conta</th><th>Tipo</th><th>Situação</th><th>Ações</th></tr></thead>
@@ -296,11 +206,15 @@ function FinanceEditor({ data, editor, onClose, onSave }: {
   const [installments, setInstallments] = useState<ReturnType<typeof previewFinanceInstallments> | null>(null);
   const [installmentConfirmed, setInstallmentConfirmed] = useState(false);
   const isInstallment = Number(installmentCount) !== 1;
-  const [adjustmentEnabled, setAdjustmentEnabled] = useState(false);
+  const late = editor.kind === "settlement" ? lateCharges(editor.entry, localDay()) : null;
+  const manualSettlement = editor.kind === "settlement" && !editor.entry.invoiceId && !editor.entry.retention;
+  const autoCharges = Boolean(manualSettlement && late && (late.interest || late.fine));
+  const [adjustmentEnabled, setAdjustmentEnabled] = useState(autoCharges);
   const [adjustmentConfirmed, setAdjustmentConfirmed] = useState(false);
   const [adjustmentConfirmedAt, setAdjustmentConfirmedAt] = useState("");
   const [principalValue, setPrincipalValue] = useState(editor.kind === "settlement" ? String(entryBalance(editor.entry) / 100) : "");
-  const [adjustmentValues, setAdjustmentValues] = useState({ interest: "0", fine: "0", discount: "0" });
+  const [adjustmentValues, setAdjustmentValues] = useState({ interest: autoCharges && late ? String(late.interest / 100) : "0",
+    fine: autoCharges && late ? String(late.fine / 100) : "0", discount: "0" });
   const adjustmentAmounts = {
     interest: Math.round(Number(adjustmentValues.interest) * 100),
     fine: Math.round(Number(adjustmentValues.fine) * 100),
@@ -398,7 +312,7 @@ function FinanceEditor({ data, editor, onClose, onSave }: {
               <input type="number" name="amount" min="0.01" max={editor.kind === "settlement" ? entryBalance(editor.entry) / 100 : 1000000} step="0.01" required
                 onChange={(event) => setPrincipalValue(event.target.value)}
                 defaultValue={editor.kind === "settlement" ? entryBalance(editor.entry) / 100 : undefined} /></label>
-          {editor.kind === "settlement" ? <label className="field">Data da baixa<input name="date" type="date" required max={localDay()} defaultValue={localDay()} /></label>
+          {editor.kind === "settlement" ? <label className="field">Data da baixa<input name="date" type="date" required max={localDay()} defaultValue={defaultSettlementDate(data, editor.entry, localDay())} /></label>
             : <>
               <label className="field">{isInstallment ? "Primeiro vencimento" : "Vencimento"}<input name="dueOn" type="date" required defaultValue={localDay()} /></label>
               <label className="field">Forma de pagamento<select name="paymentMethod">{["Pix", "Boleto", "Transferência", "Dinheiro", "Cartão", "Outro"].map((item) => <option key={item}>{item}</option>)}</select></label>
@@ -410,22 +324,25 @@ function FinanceEditor({ data, editor, onClose, onSave }: {
               onChange={(event) => { setAdjustmentEnabled(event.target.checked); setAdjustmentConfirmed(false); }} />
               Informar juros, multa ou desconto nesta baixa</label>
             {adjustmentEnabled && <fieldset className="finance-billing-group full"><legend>Ajustes manuais da liquidação</legend>
-              <p>Informe valores em reais negociados para esta baixa, não percentuais. Não há cálculo automático por atraso.
-                O principal reduz a dívida; somente o valor efetivo movimenta o caixa. O valor original do título é preservado.</p>
+              <p>{autoCharges && late ? `Juros e multa calculados automaticamente para ${late.days} dia(s) de atraso (juros mensal pro rata por dia + multa única), como no Bling. Ajuste se negociar outro valor.`
+                : "Informe valores em reais negociados para esta baixa, não percentuais."}
+                {" "}O principal reduz a dívida; somente o valor efetivo movimenta o caixa. O valor original do título é preservado.</p>
               {([["interest", "Juros (R$)"], ["fine", "Multa (R$)"], ["discount", "Desconto (R$)"]] as const).map(([key, label]) =>
                 <label className="field" key={key}>{label}<input name={key} type="number" min="0" max="1000000" step="0.01" required
                   value={adjustmentValues[key]} onChange={(event) => setAdjustmentValues({ ...adjustmentValues, [key]: event.target.value })} /></label>)}
               <p><strong>Valor efetivamente {editor.entry.kind === "Receber" ? "recebido" : "pago"}: {Number.isFinite(effectiveAmount) ? currency(effectiveAmount) : "Valor inválido"}</strong>
                 <br />Principal + juros + multa − desconto. Deve ser positivo; desconto não pode exceder o principal.
                 Perdão/desconto integral sem caixa não é suportado nesta etapa.</p>
-              <label className="field">Motivo dos ajustes<textarea name="adjustmentReason" required minLength={5} maxLength={1000} /></label>
+              <label className="field">Motivo dos ajustes<textarea name="adjustmentReason" required minLength={5} maxLength={1000}
+                defaultValue={autoCharges && late ? `Juros e multa por ${late.days} dia(s) de atraso, calculados pela taxa da conta.` : undefined} /></label>
               <label className="checkbox-field"><input name="confirmAdjustment" type="checkbox" required checked={adjustmentConfirmed}
                 onChange={(event) => { setAdjustmentConfirmed(event.target.checked); setAdjustmentConfirmedAt(event.target.checked ? new Date().toISOString() : ""); }} />
                 Conferi o principal, os ajustes e o valor efetivamente recebido/pago.</label>
             </fieldset>}
           </>}
           {editor.kind === "settlement" && (editor.entry.invoiceId || editor.entry.retention) &&
-            <p className="full">Juros, multas e descontos não estão habilitados para contas de OS/faturamentos ou retenções.
+            <p className="full">{late && (late.interest || late.fine) > 0 && `Atraso de ${late.days} dia(s): juros ${currency(late.interest)} e multa ${currency(late.fine)} (informativo). `}
+              Juros, multas e descontos não estão habilitados para contas de OS/faturamentos ou retenções.
               Os ajustes fiscais e bancários dessas cobranças exigem uma etapa própria.</p>}
           {editor.kind === "entry" && <>
             <label className="field">Quantidade de parcelas<input name="installmentCount" type="number" min="1" max="120" step="1" required
