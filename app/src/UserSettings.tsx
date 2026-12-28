@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { supabase } from "./supabase";
 import { errorMessage } from "./useDatabase";
-import { companyRoles, roleLabels } from "./userAccess";
+import { companyRoles, passwordPinPattern, roleLabels } from "./userAccess";
 import { TechnicianSettings } from "./TechnicianSettings";
 import type { Client } from "./domain";
 
@@ -73,7 +73,7 @@ export function UserSettings({ clients }: { clients: Client[] }) {
           <option value="" disabled>Selecione a academia</option>
           {clients.filter((client) => client.active).map((client) => <option key={client.id} value={client.id}>{client.name}</option>)}
         </select></label>}
-        <label className="field">Senha inicial<input name="password" type="password" required minLength={12} maxLength={128} autoComplete="new-password" disabled={busy} onChange={() => { requestId.current = crypto.randomUUID(); }} /></label>
+        <label className="field">Senha inicial (somente números, mínimo 4)<input name="password" type="password" inputMode="numeric" pattern={passwordPinPattern} required minLength={4} maxLength={20} autoComplete="new-password" disabled={busy} onChange={() => { requestId.current = crypto.randomUUID(); }} /></label>
       </div>
       <button className="button primary" disabled={busy || loading}>{busy ? "Criando…" : "Criar usuário"}</button>
       <button type="button" className="button secondary" disabled={busy} onClick={() => { void refresh().catch((cause) => setError(errorMessage(cause))); }}>Atualizar lista</button>

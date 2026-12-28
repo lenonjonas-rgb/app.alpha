@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { supabase } from "./supabase";
-import { loginEmail } from "./userAccess";
+import { loginEmail, signInWithPin } from "./userAccess";
 import { errorMessage } from "./useDatabase";
 
 export function PortalLogin({ intro }: { intro: string }) {
@@ -12,7 +12,8 @@ export function PortalLogin({ intro }: { intro: string }) {
     const form = new FormData(event.currentTarget);
     setBusy(true); setError("");
     try {
-      const result = await supabase.auth.signInWithPassword({ email: loginEmail(String(form.get("login"))), password: String(form.get("password")) });
+        const result = await signInWithPin((credentials) => supabase!.auth.signInWithPassword(credentials),
+          loginEmail(String(form.get("login"))), String(form.get("password")));
       if (result.error) throw result.error;
     } catch (cause) { setError(errorMessage(cause)); }
     finally { setBusy(false); }

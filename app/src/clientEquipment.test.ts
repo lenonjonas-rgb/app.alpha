@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { demoDatabase, getOrderDetails, validateDatabase } from "./domain";
-import { clientEquipmentHistory, generateEquipmentCode, linkClientEquipment, saveEquipmentBrand, saveEquipmentModel, selectEquipmentModel, unlinkClientEquipment } from "./equipmentCatalogData";
+import { clientEquipmentHistory, formatEquipmentNumber, linkClientEquipment, saveEquipmentBrand, saveEquipmentModel, selectEquipmentModel, unlinkClientEquipment } from "./equipmentCatalogData";
+import { equipmentLabelsHtml } from "./equipmentLabels";
 import { clientMaintenanceEquipment } from "./maintenanceContracts";
 import { orderEquipmentQuestionnaires } from "./questionnaires";
 
@@ -32,7 +33,7 @@ describe("linhas e equipamentos dos clientes", () => {
     expect(units.filter((item) => item.clientId === clientB)).toHaveLength(2);
     expect(new Set(units.map((item) => item.id)).size).toBe(4);
     expect(new Set(units.map((item) => item.assetCode)).size).toBe(4);
-    expect(units.every((item) => item.assetCode?.startsWith("EQ-") && item.serial === item.assetCode)).toBe(true);
+    expect(units.every((item) => /^EQ-\d{5}$/.test(item.assetCode ?? "") && item.serial === item.assetCode)).toBe(true);
     expect(units.every((item) => item.model?.line === "Cardio")).toBe(true);
     expect(both.equipmentModels).toEqual(data.equipmentModels);
     expect(both.equipmentBrands).toEqual(data.equipmentBrands);
@@ -47,16 +48,49 @@ describe("linhas e equipamentos dos clientes", () => {
     expect(more.equipment.filter((item) => item.model?.modelId === "e8")).toHaveLength(3);
     expect(more.equipment.filter((item) => item.model?.modelId === "bike")).toHaveLength(3);
   });
-  it("gera outro código em colisão e falha explicitamente se o gerador continuar repetindo", () => {
+  it("numera em sequência permanente e nunca reaproveita o número após desvincular", () => {
     const data = fixture();
-    const first = "00000000-0000-4000-8000-000000000001";
-    const second = "00000000-0000-4000-8000-000000000002";
-    data.equipment[0].assetCode = `EQ-${first.toUpperCase()}`;
-    const uuid = vi.spyOn(crypto, "randomUUID").mockReturnValueOnce(first).mockReturnValue(second);
-    expect(generateEquipmentCode(data.equipment)).toBe(`EQ-${second.toUpperCase()}`);
-    uuid.mockReturnValue(first);
-    expect(() => generateEquipmentCode(data.equipment)).toThrow("código único");
-    expect(() => generateEquipmentCode([], new Set([`EQ-${first.toUpperCase()}`]))).toThrow("código único");
+    const clientId = data.clients[0].id;
+    const start = data.settings.equipmentSequence;
+    expect(data.equipment.every((item) => item.number && item.number <= start)).toBe(true);
+    const linked = linkClientEquipment(data, clientId, [{ modelId: "e8", quantity: 2 }]);
+    const created = linked.equipment.slice(-2);
+    expect(created.map((item) => item.number)).toEqual([start + 1, start + 2]);
+    expect(created.map((item) => item.assetCode)).toEqual([formatEquipmentNumber(start + 1), formatEquipmentNumber(start + 2)]);
+    const unlinked = unlinkClientEquipment(linked, clientId, created[1].id);
+    const relinked = linkClientEquipment(unlinked, clientId, [{ modelId: "e8", quantity: 1 }]);
+    expect(relinked.equipment.at(-1)?.number).toBe(start + 3);
+    expect(relinked.equipment.find((item) => item.id === created[1].id)).toMatchObject({ number: start + 2, unlinked: true });
+    const removed = validateDatabase({ ...relinked, equipment: relinked.equipment.filter((item) => item.id !== relinked.equipment.at(-1)?.id) });
+    expect(linkClientEquipment(removed, clientId, [{ modelId: "e8", quantity: 1 }]).equipment.at(-1)?.number).toBe(start + 4);
+    expect(() => validateDatabase({ ...relinked, equipment: relinked.equipment.map((item) => item.id === created[0].id ? { ...item, number: start + 2 } : item) }))
+      .toThrow("Numeração de equipamento duplicada");
+  });
+  it("numera equipamentos antigos ao carregar e converte apenas códigos automáticos", () => {
+    const data = fixture();
+    const uuid = "EQ-00000000-0000-4000-8000-000000000001";
+    const raw = JSON.parse(JSON.stringify(data));
+    raw.settings.equipmentSequence = 0;
+    raw.equipment.forEach((item: Record<string, unknown>) => delete item.number);
+    raw.equipment[0].assetCode = uuid; raw.equipment[0].serial = uuid;
+    raw.equipment[1].assetCode = "PATRIMONIO-7"; raw.equipment[1].serial = "SN-7";
+    delete raw.equipment[2].assetCode;
+    const loaded = validateDatabase(raw);
+    expect(loaded.equipment.map((item) => item.number)).toEqual([1, 2, 3]);
+    expect(loaded.equipment[0]).toMatchObject({ assetCode: "EQ-00001", serial: "EQ-00001" });
+    expect(loaded.equipment[1]).toMatchObject({ assetCode: "PATRIMONIO-7", serial: "SN-7" });
+    expect(loaded.equipment[2].assetCode).toBe("EQ-00003");
+    expect(loaded.settings.equipmentSequence).toBe(3);
+    expect(validateDatabase(JSON.parse(JSON.stringify(loaded)))).toEqual(loaded);
+  });
+  it("a etiqueta mostra a numeração permanente mesmo quando há código manual", async () => {
+    const unit = { ...fixture().equipment[0], number: 7, assetCode: "PATRIMONIO-7", serial: "SN-7" };
+    const html = await equipmentLabelsHtml([unit], { origin: "https://example.test", companyId: "10000000-0000-4000-8000-000000000001",
+      company: "Alpha Tec", client: "Academia", phone: "11987654321" });
+    expect(html).toContain('<span class="number">EQ-00007</span>');
+    expect(html).toContain('<small class="extra">PATRIMONIO-7</small>');
+    expect(html).toContain("Um equipamento cuidado por");
+    expect(html).toContain("(11) 98765-4321");
   });
   it("impede códigos repetidos entre clientes inclusive ao importar dados", () => {
     const data = fixture();
@@ -88,7 +122,7 @@ describe("linhas e equipamentos dos clientes", () => {
     delete data.equipmentModels[0].line;
     const linked = linkClientEquipment(data, data.clients[0].id, [{ modelId: "e8", quantity: 1 }]);
     expect(linked.equipment.at(-1)!.model?.line).toBe("");
-    expect(linked.equipment[0].assetCode).toBeUndefined();
+    expect(linked.equipment[0].assetCode).toMatch(/^EQ-\d{5}$/);
   });
 });
 

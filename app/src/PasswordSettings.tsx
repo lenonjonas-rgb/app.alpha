@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { supabase } from "./supabase";
+import { authPassword, passwordPinPattern, validPasswordPin } from "./userAccess";
 import { errorMessage } from "./useDatabase";
 
 export function PasswordSettings() {
@@ -18,17 +19,17 @@ export function PasswordSettings() {
       try {
         if (!supabase) throw new Error("Supabase não configurado.");
         const password = String(fields.get("password"));
-        if (password.length < 12 || password.length > 128) throw new Error("Use uma senha de 12 a 128 caracteres.");
+        if (!validPasswordPin(password)) throw new Error("Use uma senha numérica de 4 a 20 dígitos.");
         if (password !== fields.get("confirm")) throw new Error("As senhas não coincidem.");
-        const result = await supabase.auth.updateUser({ password });
+        const result = await supabase.auth.updateUser({ password: authPassword(password) });
         if (result.error) throw result.error;
         form.reset();
         setMessage("Senha alterada.");
       } catch (cause) { setError(errorMessage(cause)); }
       finally { setBusy(false); }
     }}>
-      <label className="field">Nova senha<input name="password" type="password" minLength={12} maxLength={128} autoComplete="new-password" required /></label>
-      <label className="field">Confirmar nova senha<input name="confirm" type="password" minLength={12} maxLength={128} autoComplete="new-password" required /></label>
+      <label className="field">Nova senha (somente números, mínimo 4)<input name="password" type="password" inputMode="numeric" pattern={passwordPinPattern} minLength={4} maxLength={20} autoComplete="new-password" required /></label>
+      <label className="field">Confirmar nova senha<input name="confirm" type="password" inputMode="numeric" pattern={passwordPinPattern} minLength={4} maxLength={20} autoComplete="new-password" required /></label>
       <button className="button primary" disabled={busy}>{busy ? "Salvando…" : "Alterar senha"}</button>
     </form>
   </details>;

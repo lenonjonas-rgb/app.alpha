@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import "./TechnicianApp.css";
-import { displayDate } from "./domain";
+import { displayDate, equipmentDisplayCode, equipmentExtraCode } from "./domain";
 import { PortalLogin } from "./PortalLogin";
 import { signOutPortal, usePortalSession } from "./portalSession";
 import { clientPortalSchema, displayDateTime, serviceRequestSchema } from "./serviceRequests";
@@ -105,7 +105,7 @@ export default function ClientPortal() {
       {!data.equipment.length && <p>Nenhum equipamento vinculado à academia.</p>}
       <div className="tech-list">{data.equipment.map((item) => <article key={item.id} className="tech-request">
         <strong>{item.name}</strong>
-        <small>{[item.assetCode || item.serial, [item.brand, item.model].filter(Boolean).join(" "), item.category].filter(Boolean).join(" · ")}</small>
+        <small>{[equipmentDisplayCode(item), equipmentExtraCode(item), [item.brand, item.model].filter(Boolean).join(" "), item.category].filter(Boolean).join(" · ")}</small>
         <small>Última manutenção: {item.lastService ? displayDate(item.lastService) : "nenhuma registrada"}</small>
         <div className="tech-actions">
           <button onClick={() => { setRequestFor(item.id); setNotice(""); setError(""); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Abrir chamado</button>

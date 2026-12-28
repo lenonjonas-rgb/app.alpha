@@ -22,7 +22,7 @@ import {
   removeStoredCompanyCache,
   writeStoredCompanyCache,
 } from "./companyCache";
-import { browserSessionExpired, companyRoles, displayLogin, loginEmail } from "./userAccess";
+import { browserSessionExpired, companyRoles, displayLogin, loginEmail, signInWithPin } from "./userAccess";
 import type { CompanyRole } from "./userAccess";
 
 type DatabaseState = {
@@ -366,7 +366,8 @@ export function useDatabase() {
     setCloudBusy(true);
     setCloudError("");
     try {
-      const result = await supabase.auth.signInWithPassword({ email: loginEmail(email), password });
+      const client = supabase;
+      const result = await signInWithPin((credentials) => client.auth.signInWithPassword(credentials), loginEmail(email), password);
       if (result.error) throw result.error;
     } catch (error) {
       setCloudError(errorMessage(error));

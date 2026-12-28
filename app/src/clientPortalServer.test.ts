@@ -39,7 +39,7 @@ beforeAll(async () => {
     grant execute on function auth.uid() to anon,authenticated;
   `);
   for (const file of ["20261008010000_tenant_auth_and_company_data.sql", "20261009010000_android_technicians.sql",
-    "20261009030000_user_levels.sql", "20261228010000_client_portal.sql"])
+    "20261009030000_user_levels.sql", "20261228010000_client_portal.sql", "20261229010000_equipment_number_public.sql"])
     await db.exec(await readFile(new URL(`../../supabase/migrations/${file}`, import.meta.url), "utf8"));
   await db.query("insert into auth.users values ($1,'owner@example.test')", [owner]);
   await db.query("insert into public.companies (id,name,created_by) values ($1,'Alpha Tec',$2)", [company, owner]);
@@ -74,17 +74,19 @@ describe("portal da academia e QR dos equipamentos", () => {
     expect((await db.query("select * from public.company_data")).rows).toHaveLength(0);
     await expect(db.query("select public.mobile_company_data()")).rejects.toThrow();
     await expect(db.query("select public.list_service_requests()")).rejects.toThrow("restrito");
-    const portal = await call<{ clientName: string; equipment: { id: string }[] }>("select public.client_portal_data() as data");
+    const portal = await call<{ clientName: string; equipment: { id: string; number: number }[] }>("select public.client_portal_data() as data");
     expect(portal.clientName).toBe(gym.name);
+    expect(portal.equipment).toContainEqual(expect.objectContaining({ id: ownEquipment.id, number: ownEquipment.number }));
     expect(portal.equipment.map((item) => item.id)).toContain(ownEquipment.id);
     expect(portal.equipment.map((item) => item.id)).not.toContain(foreignEquipment.id);
   });
 
   it("mostra a página pública do QR sem login, sem valores nem observações", async () => {
     await as(null);
-    const page = await call<{ equipment: { name: string; clientName: string }; history: object[]; canOpenRequest: boolean }>(
+    const page = await call<{ equipment: { name: string; clientName: string; number: number }; history: object[]; canOpenRequest: boolean }>(
       "select public.public_equipment($1,$2) as data", [company, ownEquipment.id]);
-    expect(page.equipment).toMatchObject({ name: ownEquipment.name, clientName: gym.name });
+    expect(ownEquipment.number).toBeGreaterThan(0);
+    expect(page.equipment).toMatchObject({ name: ownEquipment.name, clientName: gym.name, number: ownEquipment.number });
     expect(page.history).toContainEqual(expect.objectContaining({ code: ownOrder.code, technician: ownOrder.technician }));
     expect(page.history).toContainEqual(expect.objectContaining({ code: archivedOrder.code }));
     expect(page.canOpenRequest).toBe(false);

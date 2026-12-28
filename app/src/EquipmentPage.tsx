@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import "./TechnicianApp.css";
-import { displayDate } from "./domain";
+import { displayDate, equipmentDisplayCode, equipmentExtraCode } from "./domain";
 import { PortalLogin } from "./PortalLogin";
 import { signOutPortal, usePortalSession } from "./portalSession";
 import { displayDateTime, publicEquipmentSchema, serviceRequestSchema } from "./serviceRequests";
@@ -64,7 +64,7 @@ export default function EquipmentPage({ companyId, equipmentId }: { companyId: s
     <small>{page.company}</small>
     <h1>{equipment.name}</h1>
     <section className="tech-panel" aria-label="Dados do equipamento">
-      <p><strong>Código:</strong> {equipment.assetCode || equipment.serial || "—"}</p>
+      <p><strong>Código:</strong> {equipmentDisplayCode(equipment) || "—"}{equipmentExtraCode(equipment) && ` · ${equipmentExtraCode(equipment)}`}</p>
       {(equipment.brand || equipment.model) && <p><strong>Marca / modelo:</strong> {[equipment.brand, equipment.model].filter(Boolean).join(" · ")}</p>}
       {equipment.category && <p><strong>Categoria:</strong> {equipment.category}</p>}
       {equipment.clientName && <p><strong>Local:</strong> {equipment.clientName}</p>}

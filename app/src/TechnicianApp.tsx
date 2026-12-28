@@ -12,7 +12,7 @@ import { errorMessage } from "./useDatabase";
 import { captureLocation, durationText, mobileSnapshotSchema, openRoute, prepareAttachment, shareAttachment, technicianAgendaOrders } from "./mobile";
 import type { MobileSnapshot, TechnicianAgendaFilter } from "./mobile";
 import "./TechnicianApp.css";
-import { apkViewKey, loginEmail, masterOpensPanel, switchPortalUrl } from "./userAccess";
+import { apkViewKey, loginEmail, masterOpensPanel, signInWithPin, switchPortalUrl } from "./userAccess";
 import { PasswordSettings } from "./PasswordSettings";
 import { prepareQuestionnairePhoto } from "./questionnairePhoto";
 import { requiresJustification } from "./questionnaireSchema";
@@ -157,7 +157,8 @@ export default function TechnicianApp() {
         const data = new FormData(event.currentTarget);
         setBusy(true); setError("");
         try {
-          const result = await supabase.auth.signInWithPassword({ email: loginEmail(String(data.get("email"))), password: String(data.get("password")) });
+          const result = await signInWithPin((credentials) => supabase!.auth.signInWithPassword(credentials),
+            loginEmail(String(data.get("email"))), String(data.get("password")));
           if (result.error) throw result.error;
         } catch (cause) { setError(errorMessage(cause)); }
         finally { setBusy(false); }

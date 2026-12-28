@@ -7,6 +7,11 @@ const cors = {
 };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+/** Must match authPassword in app/src/userAccess.ts: numeric PINs are stretched to satisfy Supabase Auth length rules. */
+export function authPassword(pin: string): string {
+  return `AuphaPin#${pin}#Alpha-Tec`;
+}
+
 export function firstNameBase(name: string): string {
   const base = name.trim().split(/\s+/)[0].normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
   if (!/^[a-z][a-z0-9]{0,39}$/.test(base)) throw new Error("Informe um primeiro nome com letras (até 40 caracteres).");
@@ -55,12 +60,12 @@ export function manageUsersHandler(env: Environment, fetcher: typeof fetch = fet
       fields = JSON.parse(raw);
       if (!fields || typeof fields !== "object" || Array.isArray(fields)) throw new Error("Cadastro inválido.");
       if (typeof fields.name !== "string" || !fields.name.trim() || fields.name.trim().length > 100
-        || typeof fields.password !== "string" || fields.password.length < 12 || fields.password.length > 128
+        || typeof fields.password !== "string" || !/^\d{4,20}$/.test(fields.password)
         || (fields.role !== "technician" && fields.role !== "admin" && fields.role !== "client")
         || (fields.role === "client") !== (typeof fields.clientId === "string" && fields.clientId.trim().length > 0)
         || (fields.clientId !== undefined && (typeof fields.clientId !== "string" || fields.clientId.length > 200))
         || typeof fields.requestId !== "string" || !uuid.test(fields.requestId)) {
-        throw new Error("Informe nome, nível, academia (para clientes) e senha de 12 a 128 caracteres.");
+        throw new Error("Informe nome, nível, academia (para clientes) e senha numérica de 4 a 20 dígitos.");
       }
       base = firstNameBase(fields.name);
     } catch (cause) {
@@ -82,7 +87,7 @@ export function manageUsersHandler(env: Environment, fetcher: typeof fetch = fet
     let createdId: string | null = null;
     try {
       const created = await api("/auth/v1/admin/users", env.serviceKey, "POST", {
-        email: `${reservation.username}@users.aupha.invalid`, password: fields.password,
+        email: `${reservation.username}@users.aupha.invalid`, password: authPassword(fields.password as string),
         email_confirm: true, user_metadata: { display_name: fields.name, username: reservation.username },
       });
       if (typeof created.id !== "string" || !uuid.test(created.id)) throw new Error("Resposta de criação inválida.");

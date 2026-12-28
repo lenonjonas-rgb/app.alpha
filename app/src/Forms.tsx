@@ -55,7 +55,7 @@ import { equipmentDefaultQuestionnaire, orderEquipmentQuestionnaires, replaceOrd
 import type { OrderEquipmentSelection } from "./questionnaires";
 import { ServiceLocationFields } from "./ServiceLocationFields";
 import { EquipmentModelPicker, EquipmentSelections } from "./EquipmentModelPicker";
-import { generateEquipmentCode, selectEquipmentModel } from "./equipmentCatalogData";
+import { equipmentNumberAllocator, formatEquipmentNumber, selectEquipmentModel } from "./equipmentCatalogData";
 import { TravelPanel } from "./TravelPanel";
 import { assertTravelReady, routeTolls, sameTravelEndpoint, travelEndpoint, travelSchema } from "./travel";
 import type { Travel } from "./travel";
@@ -691,7 +691,9 @@ export function EditorModal({
             const record: Equipment = {
               id: recordId,
               name: equipmentName.trim(),
-              assetCode: equipment?.assetCode ?? generateEquipmentCode(current.equipment),
+              ...(equipment?.number
+                ? { number: equipment.number, assetCode: equipment.assetCode ?? formatEquipmentNumber(equipment.number) }
+                : equipmentNumberAllocator(current)()),
               serial,
               clientId: getText(form, "clientId"),
               category: equipmentCategory,
@@ -1017,7 +1019,7 @@ export function EditorModal({
                   }
                 }} />
                 {equipment?.model && <p className="full">Modelo vinculado: {equipment.model.brand}{equipment.model.line ? ` · ${equipment.model.line}` : ""} · {equipment.model.name}. Deixe sem modelo para desvincular; nome, série e dados da unidade continuam independentes do catálogo.</p>}
-                {equipment?.assetCode && <label className="field full">Código único do equipamento<input value={equipment.assetCode} readOnly /></label>}
+                {equipment?.assetCode && <label className="field full">Numeração permanente do equipamento (não pode ser alterada nem reaproveitada)<input value={equipment.assetCode} readOnly /></label>}
                 <label className="field full">
                   Equipamento *
                   <input

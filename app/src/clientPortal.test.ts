@@ -57,8 +57,17 @@ describe("QR code dos equipamentos", () => {
   it("monta etiquetas com QR e escapa nomes cadastrados", async () => {
     const data = demoDatabase();
     const unit = { ...data.equipment[0], name: "<script>alert(1)</script>" };
-    const html = await equipmentLabelsHtml([unit], { origin: "https://app.example.test", companyId: company, company: "Alpha", client: "Academia & Cia" });
+    const html = await equipmentLabelsHtml([unit], { origin: "https://app.example.test", companyId: company, company: "Alpha", client: "Academia & Cia",
+      logo: "data:image/png;base64,AAAA", phone: "+55 (11) 98765-4321" });
     expect(html).toContain("data:image/png;base64,");
+    expect(html).toContain("Um equipamento cuidado por");
+    expect(html).toContain('class="logo" src="data:image/png;base64,AAAA"');
+    expect(html).toContain("(11) 98765-4321");
+    expect(html).toContain(unit.assetCode!);
+    const withoutLogo = await equipmentLabelsHtml([unit], { origin: "https://app.example.test", companyId: company, company: "Alpha <b>", client: "A",
+      logo: "javascript:alert(1)" });
+    expect(withoutLogo).not.toContain("javascript:");
+    expect(withoutLogo).toContain('class="company">Alpha &#60;b&#62;');
     expect(html).not.toContain("<script>");
     expect(html).toContain("Academia &#38; Cia");
   });

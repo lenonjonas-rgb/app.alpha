@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { administratorPortalUrl, displayLogin, loginEmail, masterOpensPanel, switchPortalUrl } from "./userAccess";
-import { firstNameBase, manageUsersHandler } from "../../supabase/functions/manage-users/handler";
+import { administratorPortalUrl, authPassword, displayLogin, loginEmail, masterOpensPanel, signInWithPin, switchPortalUrl, validPasswordPin } from "./userAccess";
+import { authPassword as serverAuthPassword, firstNameBase, manageUsersHandler } from "../../supabase/functions/manage-users/handler";
 
 const master = "00000000-0000-4000-8000-000000000001";
 const user = "00000000-0000-4000-8000-000000000002";
 const requestId = "00000000-0000-4000-8000-000000000003";
-const fields = { name: "João Silva", role: "technician", password: "uma-senha-segura-123", requestId };
+const fields = { name: "João Silva", role: "technician", password: "4821", requestId };
 const request = (body: object = fields, token = "caller-token") => new Request("https://example.test", {
   method: "POST", headers: token ? { Authorization: `Bearer ${token}` } : {}, body: JSON.stringify(body),
 });
@@ -58,8 +58,23 @@ describe("Logins e criação de usuários", () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
     expect(fetcher.mock.calls[1][1]?.headers).toMatchObject({ Authorization: "Bearer caller-token" });
   });
+  it("aceita apenas senha numérica com 4 dígitos ou mais e converte igual no app e no servidor", async () => {
+    expect(validPasswordPin("1234")).toBe(true);
+    expect(validPasswordPin("123")).toBe(false);
+    expect(validPasswordPin("12a4")).toBe(false);
+    expect(authPassword("1234")).toBe(serverAuthPassword("1234"));
+    expect(authPassword("1234").length).toBeGreaterThanOrEqual(12);
+    const signIn = vi.fn(async ({ password }: { email: string; password: string }) =>
+      ({ error: password === "123456789012" ? null : { code: "invalid_credentials" } }));
+    expect((await signInWithPin(signIn, "a@b.c", "123456789012")).error).toBeNull();
+    expect(signIn.mock.calls.map(([credentials]) => credentials.password)).toEqual([authPassword("123456789012"), "123456789012"]);
+    signIn.mockClear();
+    await signInWithPin(signIn, "a@b.c", "senha-antiga");
+    expect(signIn.mock.calls.map(([credentials]) => credentials.password)).toEqual(["senha-antiga"]);
+  });
   it("valida nível e senha, incluindo tentativa de criar Master", async () => {
-    for (const invalid of [{ ...fields, role: "owner" }, { ...fields, password: "curta" }, { ...fields, requestId: "invalid" },
+    for (const invalid of [{ ...fields, role: "owner" }, { ...fields, password: "123" }, { ...fields, password: "12a4" },
+      { ...fields, password: "uma-senha-segura-123" }, { ...fields, requestId: "invalid" },
       { ...fields, role: "client" }, { ...fields, clientId: "academia-1" }]) {
       const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(reply({ id: master })).mockResolvedValueOnce(reply([]));
       expect((await manageUsersHandler(env, fetcher)(request(invalid))).status).toBe(400);
@@ -75,7 +90,8 @@ describe("Logins e criação de usuários", () => {
     const result = await manageUsersHandler(env, fetcher)(request());
     expect(result.status).toBe(201);
     expect(await result.json()).toEqual({ username: "joao2.aupha", userId: user });
-    expect(JSON.parse(String(fetcher.mock.calls[3][1]?.body))).toMatchObject({ email: "joao2.aupha@users.aupha.invalid", email_confirm: true });
+    expect(JSON.parse(String(fetcher.mock.calls[3][1]?.body))).toMatchObject({ email: "joao2.aupha@users.aupha.invalid", email_confirm: true,
+      password: authPassword("4821") });
     expect(fetcher.mock.calls[3][1]?.headers).toMatchObject({ Authorization: "Bearer server-only-key" });
     expect(JSON.parse(String(fetcher.mock.calls[2][1]?.body))).not.toHaveProperty("p_client_id");
   });

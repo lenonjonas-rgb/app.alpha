@@ -116,7 +116,7 @@ describe("contratos de manutenção", () => {
     invalid.orders[0].details!.costs.pop();
     expect(() => validateDatabase(invalid)).toThrow("cobrança de contrato inválida");
     const uncoveredUnit = structuredClone(linked);
-    uncoveredUnit.equipment.push({ ...uncoveredUnit.equipment[0], id: "demo-equipment-extra", name: "Outra esteira", serial: "DEMO-EST-EXTRA" });
+    uncoveredUnit.equipment.push({ ...uncoveredUnit.equipment[0], id: "demo-equipment-extra", name: "Outra esteira", serial: "DEMO-EST-EXTRA", assetCode: undefined, number: undefined });
     uncoveredUnit.orders[0].equipmentId = "demo-equipment-extra";
     uncoveredUnit.orders[0].details!.equipmentIds = ["demo-equipment-extra"];
     expect(() => validateDatabase(uncoveredUnit)).toThrow("cobrança de contrato inválida");

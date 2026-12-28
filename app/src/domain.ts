@@ -81,6 +81,7 @@ const equipmentSchema = z.object({
   notes: z.string(),
   model: equipmentModelSnapshotSchema.optional(),
   assetCode: z.string().trim().min(1).max(100).optional(),
+  number: z.number().int().positive().optional(),
   unlinked: z.literal(true).optional(),
 });
 export const attachmentSchema = z
@@ -567,6 +568,7 @@ export const databaseSchema = z.object({
     kilometerRate: money.default(0),
     fuelPrice: money.default(0),
     kilometersPerLiter: z.number().nonnegative().max(1000).default(0),
+    equipmentSequence: z.number().int().nonnegative().default(0),
     assistancePoint: servicePointSchema.optional(),
     assistanceAddress: z.string().max(2000).default(""),
     logo: z
@@ -1313,24 +1315,56 @@ export function changeQuoteStatus(
   });
 }
 
-export function generateEquipmentCode(equipment: Database["equipment"], reserved: Set<string> = new Set()) {
-  const existing = new Set(equipment.flatMap((item) => [item.serial.toUpperCase(), item.assetCode?.toUpperCase() ?? ""]));
-  for (let attempt = 0; attempt < 10; attempt++) {
-    const code = `EQ-${makeId().toUpperCase()}`;
-    if (!existing.has(code) && !reserved.has(code)) return code;
+export const formatEquipmentNumber = (number: number) => `EQ-${String(number).padStart(5, "0")}`;
+/** Número permanente da unidade; o código antigo só aparece enquanto a unidade ainda não foi numerada. */
+export const equipmentDisplayCode = (unit: Pick<Equipment, "number" | "assetCode" | "serial">) =>
+  unit.number ? formatEquipmentNumber(unit.number) : unit.assetCode || unit.serial;
+/** Código digitado manualmente que difere da numeração permanente (ex.: patrimônio da academia). */
+export const equipmentExtraCode = (unit: Pick<Equipment, "number" | "assetCode">) =>
+  unit.number && unit.assetCode && unit.assetCode.toUpperCase() !== formatEquipmentNumber(unit.number) ? unit.assetCode : "";
+
+/**
+ * Numeração permanente dos equipamentos: o contador nunca volta, mesmo após desvincular,
+ * e um número já usado (inclusive em unidade desvinculada) nunca é reaproveitado.
+ */
+export function equipmentNumberAllocator(data: Pick<Database, "equipment" | "settings">) {
+  const taken = new Set(data.equipment.flatMap((item) => [item.serial.toUpperCase(), item.assetCode?.toUpperCase() ?? ""]));
+  let last = data.equipment.reduce((highest, item) => Math.max(highest, item.number ?? 0), data.settings.equipmentSequence);
+  return () => {
+    let assetCode: string;
+    do assetCode = formatEquipmentNumber(++last);
+    while (taken.has(assetCode));
+    taken.add(assetCode);
+    return { number: last, assetCode };
+  };
+}
+
+const automaticEquipmentCode = /^EQ-[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/i;
+
+function numberEquipment(data: Database): Database {
+  let equipment = data.equipment;
+  if (equipment.some((item) => !item.number)) {
+    const next = equipmentNumberAllocator(data);
+    equipment = equipment.map((item) => {
+      if (item.number) return item;
+      if (item.assetCode && !automaticEquipmentCode.test(item.assetCode)) return { ...item, number: next().number };
+      const { number, assetCode } = next();
+      return { ...item, number, assetCode, serial: !item.serial || item.serial === item.assetCode ? assetCode : item.serial };
+    });
   }
-  throw new Error("Não foi possível gerar um código único para o equipamento. Tente novamente.");
+  const equipmentSequence = equipment.reduce((highest, item) => Math.max(highest, item.number ?? 0), data.settings.equipmentSequence);
+  return equipment === data.equipment && equipmentSequence === data.settings.equipmentSequence
+    ? data : { ...data, equipment, settings: { ...data.settings, equipmentSequence } };
 }
 
 export function assemblyUnits(data: Database, quote: Quote): Equipment[] {
-  const codes = new Set<string>();
+  const next = equipmentNumberAllocator(data);
   return quote.equipmentModels.filter((selection) => selection.purpose === "Montagem").flatMap((selection) => {
     const { quantity, purpose: _purpose, ...model } = selection;
     return Array.from({ length: quantity }, () => {
-      const assetCode = generateEquipmentCode(data.equipment, codes);
-      codes.add(assetCode);
+      const { number, assetCode } = next();
       return {
-        id: makeId(), assetCode, serial: assetCode, clientId: quoteAssemblyClientId(quote), name: model.name,
+        id: makeId(), number, assetCode, serial: assetCode, clientId: quoteAssemblyClientId(quote), name: model.name,
         category: model.category, warranty: "", notes: `Vinculado pela aprovação do ${quote.code}.`, model,
       };
     });
@@ -1433,6 +1467,7 @@ function validateDatabaseDocument(input: unknown, scope: "company" | "mobile"): 
   let data = migrateSupplierEquipment(databaseSchema.parse(input));
   if (scope === "company" && data.equipmentModels.some((model) => !model.category))
     data = { ...data, equipmentModels: data.equipmentModels.map((model) => model.category ? model : { ...model, category: detectEquipmentCategory(model.name) }) };
+  if (scope === "company") data = numberEquipment(data);
   if (!data.inventory) data = migrateInventory(data);
   validateFinance(data.finance, new Set(data.clients.map((item) => item.id)), new Map([
     ...data.orders.map((item) => [item.id, item.clientId] as const),
@@ -1487,6 +1522,9 @@ function validateDatabaseDocument(input: unknown, scope: "company" | "mobile"): 
   const assetCodes = data.equipment.flatMap((item) => item.assetCode ? [item.assetCode.toUpperCase()] : []);
   if (new Set(assetCodes).size !== assetCodes.length)
     throw new Error("Código de equipamento duplicado entre os clientes.");
+  const numbers = data.equipment.flatMap((item) => item.number ? [item.number] : []);
+  if (new Set(numbers).size !== numbers.length)
+    throw new Error("Numeração de equipamento duplicada.");
   data.questionnaires.forEach((template) => validateQuestionDefinitions(template.questions));
   if (new Set(data.orderTypeQuestionnaires.map((item) => item.type)).size !== data.orderTypeQuestionnaires.length)
     throw new Error("Tipo de tarefa com configuracao duplicada.");

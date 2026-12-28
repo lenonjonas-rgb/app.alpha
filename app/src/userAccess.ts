@@ -60,6 +60,29 @@ export function displayLogin(email: string): string {
   return email.endsWith("@users.aupha.invalid") ? email.slice(0, -"@users.aupha.invalid".length) : email;
 }
 
+/** Senhas novas são numéricas, com no mínimo 4 dígitos. */
+export const passwordPinPattern = "\\d{4,20}";
+export function validPasswordPin(value: string): boolean {
+  return new RegExp(`^${passwordPinPattern}$`).test(value);
+}
+/** Supabase Auth exige senhas mais longas; o PIN é convertido igualmente no app e em supabase/functions/manage-users. */
+export function authPassword(pin: string): string {
+  return `AuphaPin#${pin}#Alpha-Tec`;
+}
+
+/** Tenta o PIN convertido e, se falhar, a senha como digitada (contas criadas antes do PIN). */
+export async function signInWithPin<T extends { error: { code?: string } | null }>(
+  signIn: (credentials: { email: string; password: string }) => Promise<T>,
+  email: string,
+  password: string,
+): Promise<T> {
+  if (/^\d+$/.test(password)) {
+    const result = await signIn({ email, password: authPassword(password) });
+    if (!result.error || result.error.code !== "invalid_credentials") return result;
+  }
+  return signIn({ email, password });
+}
+
 export function quoteApprovalActor(userId: string | null, login: string) {
   return { userId: userId ?? "local", name: login.trim() || userId || "Usuário local" };
 }

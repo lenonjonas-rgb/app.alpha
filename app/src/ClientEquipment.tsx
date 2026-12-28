@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Modal } from "./components";
-import { displayDate, getOrderDetails } from "./domain";
+import { displayDate, equipmentDisplayCode, equipmentExtraCode, getOrderDetails } from "./domain";
 import type { Client, Database } from "./domain";
 import { clientEquipmentHistory, linkClientEquipment, unlinkClientEquipment } from "./equipmentCatalogData";
 import { printEquipmentLabels } from "./equipmentLabels";
@@ -48,7 +48,7 @@ export function ClientEquipment({ client, data, commit, companyId, onClose, onEd
   function unlink(ids: string[]) {
     const chosen = units.filter((unit) => ids.includes(unit.id));
     if (!chosen.length) return;
-    const label = chosen.length === 1 ? `${chosen[0].name} (${chosen[0].assetCode ?? chosen[0].serial})` : `${chosen.length} equipamentos`;
+    const label = chosen.length === 1 ? `${chosen[0].name} (${equipmentDisplayCode(chosen[0])})` : `${chosen.length} equipamentos`;
     if (!window.confirm(`Desvincular ${label} deste cliente? O histórico será mantido.`)) return;
     try { unlinkClientEquipment(data, client.id, ids); } catch (cause) { setNotice(""); setError(errorMessage(cause)); return; }
     setSelected((current) => current.filter((id) => !ids.includes(id)));
@@ -59,7 +59,8 @@ export function ClientEquipment({ client, data, commit, companyId, onClose, onEd
     if (!companyId || !chosen.length) return;
     setError(""); setNotice("");
     try {
-      await printEquipmentLabels(chosen, { origin: location.origin, companyId, company: data.settings.company, client: client.name });
+      await printEquipmentLabels(chosen, { origin: location.origin, companyId, company: data.settings.company,
+        client: client.name, logo: data.settings.logo, phone: data.settings.phone });
     } catch (cause) { setError(errorMessage(cause)); }
   }
   return <Modal title={`Cadastro do cliente · ${client.name}`} onClose={onClose} wide>
@@ -147,18 +148,18 @@ export function ClientEquipment({ client, data, commit, companyId, onClose, onEd
             <th>Código / identificação</th><th>Marca</th><th>Linha</th><th>Equipamento</th><th>Ações</th>
           </tr></thead>
           <tbody>{(showUnlinked ? [...units, ...unlinked] : units).map((unit) => <tr key={unit.id}>
-            <td>{!unit.unlinked && <input type="checkbox" aria-label={`Selecionar ${unit.assetCode ?? unit.serial}`}
+            <td>{!unit.unlinked && <input type="checkbox" aria-label={`Selecionar ${equipmentDisplayCode(unit)}`}
               checked={selected.includes(unit.id)}
               onChange={(event) => setSelected((current) => event.target.checked ? [...current, unit.id] : current.filter((id) => id !== unit.id))} />}</td>
-            <td className="equipment-code">{unit.assetCode ?? unit.serial}</td>
+            <td className="equipment-code">{equipmentDisplayCode(unit)}{equipmentExtraCode(unit) && <><br /><small>{equipmentExtraCode(unit)}</small></>}</td>
             <td>{unit.model?.brand || "Não informada"}</td><td>{unit.model?.line || "Sem linha"}</td><td>{unit.name}{unit.unlinked && " · Desvinculado"}</td>
             <td><div className="row-actions">
-              <button className="text-button" aria-label={`Histórico de ${unit.assetCode ?? unit.serial}`} onClick={() => setHistoryId(unit.id)}>Histórico</button>
+              <button className="text-button" aria-label={`Histórico de ${equipmentDisplayCode(unit)}`} onClick={() => setHistoryId(unit.id)}>Histórico</button>
               {!unit.unlinked && <>
-                {onEditUnit && <button className="text-button" aria-label={`Editar ${unit.assetCode ?? unit.serial}`} onClick={() => onEditUnit(unit.id)}>Editar</button>}
-                {companyId && <button className="text-button" aria-label={`Etiqueta QR de ${unit.assetCode ?? unit.serial}`} onClick={() => void printLabels([unit])}>Etiqueta QR</button>}
-                <button className="text-button" aria-label={`Criar tarefa para ${unit.assetCode ?? unit.serial}`} onClick={() => onCreateTask(unit.id)} disabled={!client.active}>Criar tarefa</button>
-                <button className="text-button" aria-label={`Desvincular ${unit.assetCode ?? unit.serial}`} onClick={() => unlink([unit.id])}>Desvincular</button>
+                {onEditUnit && <button className="text-button" aria-label={`Editar ${equipmentDisplayCode(unit)}`} onClick={() => onEditUnit(unit.id)}>Editar</button>}
+                {companyId && <button className="text-button" aria-label={`Etiqueta QR de ${equipmentDisplayCode(unit)}`} onClick={() => void printLabels([unit])}>Etiqueta QR</button>}
+                <button className="text-button" aria-label={`Criar tarefa para ${equipmentDisplayCode(unit)}`} onClick={() => onCreateTask(unit.id)} disabled={!client.active}>Criar tarefa</button>
+                <button className="text-button" aria-label={`Desvincular ${equipmentDisplayCode(unit)}`} onClick={() => unlink([unit.id])}>Desvincular</button>
               </>}
             </div></td>
           </tr>)}</tbody>
@@ -166,7 +167,7 @@ export function ClientEquipment({ client, data, commit, companyId, onClose, onEd
         {!units.length && <p>Nenhum equipamento vinculado a este cliente.</p>}
       </section>
       {equipment && <section aria-label="Histórico do equipamento" className="equipment-history">
-        <h3>Histórico · {equipment.name} · {equipment.assetCode ?? equipment.serial}</h3>
+        <h3>Histórico · {equipment.name} · {equipmentDisplayCode(equipment)}</h3>
         <p>São exibidas as tarefas que citam esta unidade como principal ou associada, inclusive as arquivadas. Relatos gerais da tarefa podem abranger outros equipamentos.</p>
         {!history.length && <p>Nenhuma tarefa registrada para este equipamento.</p>}
         {history.map((order) => {

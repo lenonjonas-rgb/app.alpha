@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { defaultQuestionnaires, localDay, nextDocumentCode, orderDetailsSchema, validateDatabase } from "./domain";
+import { defaultQuestionnaires, equipmentDisplayCode, localDay, nextDocumentCode, orderDetailsSchema, validateDatabase } from "./domain";
 import type { Database, Order } from "./domain";
 
 export const serviceRequestStatuses = ["Aberto", "Em análise", "OS gerada", "Recusado"] as const;
@@ -22,12 +22,14 @@ export const serviceRequestSchema = z.object({
 });
 export type ServiceRequest = z.infer<typeof serviceRequestSchema>;
 export const serviceRequestListSchema = z.array(serviceRequestSchema);
+// Servidores ainda sem a migration de numeração não enviam o campo.
+const positiveNumber = z.number().int().positive().nullish().transform((value) => value ?? undefined);
 
 export const publicEquipmentSchema = z.object({
   company: z.string(),
   equipment: z.object({
     id: z.string(), name: z.string(), category: z.string(), brand: z.string(), model: z.string(),
-    serial: z.string(), assetCode: z.string(), clientName: z.string().nullable(),
+    serial: z.string(), assetCode: z.string(), number: positiveNumber, clientName: z.string().nullable(),
   }),
   history: z.array(z.object({
     code: z.string().nullable(), date: z.string().nullable(), type: z.string().nullable(),
@@ -45,7 +47,7 @@ export const clientPortalSchema = z.object({
   clientName: z.string().nullable(),
   equipment: z.array(z.object({
     id: z.string(), name: z.string(), category: z.string(), brand: z.string(), model: z.string(),
-    serial: z.string(), assetCode: z.string(), lastService: z.string().nullable(),
+    serial: z.string(), assetCode: z.string(), number: positiveNumber, lastService: z.string().nullable(),
   })),
   requests: serviceRequestListSchema,
 });
@@ -83,7 +85,7 @@ export function addServiceRequestOrder(data: Database, request: ServiceRequest):
     status: "Aberta",
     details: orderDetailsSchema.parse({ createdAt: at, ...defaultQuestionnaires(data, "Corretiva") }),
     notes: [`Chamado aberto por ${request.requesterName || "usuário da academia"} em ${displayDateTime(request.createdAt)}.`,
-      `Equipamento: ${name}${equipment?.assetCode ? ` (${equipment.assetCode})` : ""}`,
+      `Equipamento: ${name}${equipment ? ` (${equipmentDisplayCode(equipment)})` : ""}`,
       request.description].join("\n\n").slice(0, 5000),
     history: [{ id: crypto.randomUUID(), at, description: `Criada pelo chamado da academia aberto em ${displayDateTime(request.createdAt)}` }],
   };

@@ -1,4 +1,4 @@
-import { equipmentBrandSchema, equipmentModelSchema, generateEquipmentCode, getOrderDetails, localDay, makeId, validateDatabase } from "./domain";
+import { equipmentBrandSchema, equipmentModelSchema, equipmentNumberAllocator, getOrderDetails, localDay, makeId, validateDatabase } from "./domain";
 import type { Database, EquipmentBrand, EquipmentModel, EquipmentSelection } from "./domain";
 import { maintenanceContractLifecycle } from "./maintenanceContracts";
 import { detectEquipmentCategory } from "./equipmentCategories";
@@ -41,7 +41,7 @@ export function selectEquipmentModel(data: Database, modelId: string): Equipment
   };
 }
 
-export { generateEquipmentCode } from "./domain";
+export { equipmentNumberAllocator, formatEquipmentNumber } from "./domain";
 
 export function proposalSearchKey(value: string) {
   return value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -93,14 +93,13 @@ export function linkClientEquipment(data: Database, clientId: string, input: { m
   const links = linksSchema.parse(input);
   if (new Set(links.map((item) => item.modelId)).size !== links.length)
     throw new Error("Modelo duplicado na seleção. Ajuste a quantidade.");
-  const codes = new Set<string>();
+  const next = equipmentNumberAllocator(data);
   const equipment = links.flatMap((link) => {
     const { quantity: _quantity, purpose: _purpose, ...model } = selectEquipmentModel(data, link.modelId);
     return Array.from({ length: link.quantity }, () => {
-      const assetCode = generateEquipmentCode(data.equipment, codes);
-      codes.add(assetCode);
+      const { number, assetCode } = next();
       return {
-        id: makeId(), assetCode, serial: assetCode, clientId,
+        id: makeId(), number, assetCode, serial: assetCode, clientId,
         name: model.name, category: model.category, warranty: "", notes: "", model: { ...model },
       };
     });
