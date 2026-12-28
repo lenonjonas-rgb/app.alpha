@@ -121,7 +121,8 @@ html[data-theme="dark"] {
 
 html[data-theme="dark"] .workspace,
 html[data-theme="dark"] dialog.modal,
-html[data-theme="dark"] .toast {
+html[data-theme="dark"] .toast,
+html[data-theme="dark"] .notification-popup {
   filter: invert(0.9) hue-rotate(180deg);
 }
 

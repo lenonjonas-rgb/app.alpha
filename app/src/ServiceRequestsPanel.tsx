@@ -9,10 +9,12 @@ import { errorMessage } from "./useDatabase";
 
 const filters = [["pending", "Pendentes"], ["OS gerada", "OS gerada"], ["Recusado", "Recusados"], ["all", "Todos"]] as const;
 
-export default function ServiceRequestsPanel({ data, cloud, reloadVersion, onSuccess, onOpenOrder, onCreateOrder }: {
+export default function ServiceRequestsPanel({ data, cloud, reloadVersion, onSuccess, onOpenOrder, onCreateOrder, onChanged }: {
   data: Database; cloud: boolean; reloadVersion: number; onSuccess: (message: string) => void; onOpenOrder: (id: string) => void;
   /** Abre o formulário de Nova OS preenchido com o chamado; o vínculo é feito depois de salvar. */
   onCreateOrder: (request: ServiceRequest) => void;
+  /** Avisa o sininho que a situação de um chamado mudou. */
+  onChanged?: () => void;
 }) {
   const [requests, setRequests] = useState<ServiceRequest[] | null>(null);
   const [filter, setFilter] = useState<typeof filters[number][0]>("pending");
@@ -36,6 +38,7 @@ export default function ServiceRequestsPanel({ data, cloud, reloadVersion, onSuc
     if (result.error) throw result.error;
     const saved = serviceRequestSchema.parse(result.data);
     setRequests((current) => current?.map((item) => item.id === saved.id ? saved : item) ?? null);
+    onChanged?.();
   }
   async function run(request: ServiceRequest, action: () => Promise<void>) {
     setBusyId(request.id); setError("");

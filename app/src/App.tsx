@@ -81,8 +81,11 @@ import type { DropdownAction } from "./DropdownMenu";
 import { GroupedNavigation } from "./GroupedNavigation";
 import { EditorModal, InventoryCountModal, MovementModal } from "./Forms";
 import type { Editor, FormKind } from "./Forms";
-import { editorRecordKey, serviceRequestOrderDraft } from "./serviceRequests";
+import { editorRecordKey, serviceRequestListSchema, serviceRequestOrderDraft } from "./serviceRequests";
 import type { ServiceRequest } from "./serviceRequests";
+import { NotificationBell } from "./NotificationBell";
+import { buildNotifications, maintenanceNotificationKey, useNotificationStates, visibleNotifications } from "./notifications";
+import type { AppNotification } from "./notifications";
 import { supabase } from "./supabase";
 import { CloudAccess } from "./CloudAccess";
 import { OrderPrintable, OrderWorkspace } from "./OrderWorkspace";
@@ -446,6 +449,22 @@ export default function App() {
     }
     pendingEditorCleanup.current = null;
   }, [cloud.saveVersion]);
+  const notificationState = useNotificationStates({ cloud: cloud.enabled, companyId: cloud.enabled ? cloud.companyId : null, userId: cloud.userId });
+  const canSeeRequests = cloud.enabled && !!cloud.userId && (cloud.role === "owner" || cloud.role === "admin");
+  const [bellRequests, setBellRequests] = useState<ServiceRequest[]>([]);
+  useEffect(() => {
+    if (!canSeeRequests || !supabase) return;
+    let active = true;
+    const load = () => void Promise.resolve(supabase!.rpc("list_service_requests")).then((result) => {
+      if (!active || result.error) return;
+      const parsed = serviceRequestListSchema.safeParse(result.data);
+      if (parsed.success) setBellRequests(parsed.data);
+    });
+    load();
+    const timer = window.setInterval(load, 60_000);
+    window.addEventListener("focus", load);
+    return () => { active = false; window.clearInterval(timer); window.removeEventListener("focus", load); };
+  }, [canSeeRequests, cloud.companyId, requestsVersion]);
   if (cloud.enabled && cloud.mode !== "loading") {
     return (
       <CloudAccess
@@ -478,6 +497,16 @@ export default function App() {
   const clientName = (id: string) =>
     database.clients.find((item) => item.id === id)?.name ??
     "Cliente não encontrado";
+  const notifications = visibleNotifications(buildNotifications(maintenanceAlerts, canSeeRequests ? bellRequests : [], {
+    client: clientName,
+    equipment: (request) => database.equipment.find((item) => item.id === request.equipmentId)?.name ?? request.equipmentName,
+  }, displayDate), notificationState.states);
+  function openNotification(notification: AppNotification) {
+    if (notification.kind === "request") { navigate("requests"); return; }
+    const alert = maintenanceAlerts.find(({ contract, date }) => maintenanceNotificationKey(contract.id, date) === notification.key);
+    if (alert) setEditor({ kind: "order", date: alert.date, time: "09:00", clientId: alert.contract.clientId,
+      equipmentId: alert.contract.equipmentIds[0], contractId: alert.contract.id });
+  }
   const matches = (...values: string[]) =>
     values
       .join(" ")
@@ -964,6 +993,9 @@ export default function App() {
                 year: "numeric",
               })}
             </span>
+            <NotificationBell notifications={notifications} states={notificationState.states} error={notificationState.error}
+              onDismissError={notificationState.dismissError} onOpen={openNotification} onMarkRead={notificationState.markRead}
+              onMarkUnread={notificationState.markUnread} onDismiss={notificationState.dismiss} />
             <button type="button" className={`icon-button topbar-gear${view === "preferences" ? " active" : ""}`}
               title="Preferências" aria-label="Preferências" onClick={() => navigate("preferences")}>
               <Settings size={19} />
@@ -1044,18 +1076,6 @@ export default function App() {
               </button>
             </div>
           )}
-          {maintenanceAlerts.length > 0 && <section className="stock-attention" aria-label="Alertas de pré-agendamento de manutenção">
-            <div className="section-heading"><h2><TriangleAlert size={17} />Visitas de manutenção para agendar</h2>
-              <span>{maintenanceAlerts.length} alerta(s)</span></div>
-            {maintenanceAlerts.map(({ contract, date, daysUntil }) => <div className="stock-alert-row" key={`${contract.id}:${date}`}>
-              <span><strong>{contract.name}</strong><small>{clientName(contract.clientId)} · visita {displayDate(date)} ·
-                {daysUntil < 0 ? ` ${Math.abs(daysUntil)} dia(s) atrasada` : daysUntil === 0 ? " hoje" : ` em ${daysUntil} dia(s)`}</small></span>
-              <button className="button secondary" onClick={() => setEditor({
-                kind: "order", date, time: "09:00", clientId: contract.clientId,
-                equipmentId: contract.equipmentIds[0], contractId: contract.id,
-              })}>Agendar visita</button>
-            </div>)}
-          </section>}
           {(view === "agenda" || view === "orders") && (
             <section className="metric-strip" aria-label="Resumo operacional">
               {metricItems.map((item) => (
@@ -1910,7 +1930,8 @@ export default function App() {
           {view === "questionnaires" && <QuestionnaireCatalog data={database} commit={commit} onSuccess={setNotice} />}
           {view === "requests" && <Suspense fallback={<p role="status">Carregando chamados…</p>}>
             <ServiceRequestsPanel data={database} cloud={cloud.enabled} reloadVersion={requestsVersion}
-              onSuccess={setNotice} onOpenOrder={openFullOrder} onCreateOrder={openServiceRequestOrder} />
+              onSuccess={setNotice} onOpenOrder={openFullOrder} onCreateOrder={openServiceRequestOrder}
+              onChanged={() => setRequestsVersion((version) => version + 1)} />
           </Suspense>}
           {view === "settings" && (
             <SettingsPanel

@@ -64,7 +64,7 @@ beforeAll(async () => {
   for (const file of ["20261008010000_tenant_auth_and_company_data.sql", "20261009010000_android_technicians.sql",
     "20261009030000_user_levels.sql", "20261228010000_client_portal.sql", "20261229010000_equipment_number_public.sql",
     "20261230010000_service_request_numbers.sql", "20261231010000_public_service_requests.sql",
-    "20270101010000_service_request_photos_public_report.sql"])
+    "20270101010000_service_request_photos_public_report.sql", "20270102010000_notification_states.sql"])
     await db.exec(await readFile(new URL(`../../supabase/migrations/${file}`, import.meta.url), "utf8"));
   await db.query("insert into auth.users values ($1,'owner@example.test')", [owner]);
   await db.query("insert into public.companies (id,name,created_by) values ($1,'Alpha Tec',$2)", [company, owner]);
@@ -196,5 +196,26 @@ describe("portal da academia e QR dos equipamentos", () => {
     await expect(db.query("select public.service_request_photos($1)", [opened.id])).rejects.toThrow();
     const foreignVisitor = await call<{ requests: object[] }>("select public.public_equipment($1,$2) as data", [company, foreignEquipment.id]);
     expect(foreignVisitor.requests).toEqual([]);
+  });
+});
+describe("estado das notificações do sininho", () => {
+  it("cada usuário da equipe lê e altera só o próprio estado; a academia não grava", async () => {
+    const key = "request:abc";
+    await as(owner);
+    await db.query("insert into public.notification_states(company_id,key,read_at) values ($1,$2,now())", [company, key]);
+    await db.query(`insert into public.notification_states(user_id,company_id,key,dismissed_at) values ($1,$2,$3,now())
+      on conflict (user_id,company_id,key) do update set dismissed_at = excluded.dismissed_at`, [owner, company, key]);
+    const own = await db.query<{ read_at: string | null; dismissed_at: string | null }>("select read_at,dismissed_at from public.notification_states");
+    expect(own.rows).toHaveLength(1);
+    expect(own.rows[0].read_at).not.toBeNull();
+    expect(own.rows[0].dismissed_at).not.toBeNull();
+    await expect(db.query("insert into public.notification_states(user_id,company_id,key) values ($1,$2,'outro')", [gymUser, company]))
+      .rejects.toThrow();
+    await as(gymUser);
+    expect((await db.query("select * from public.notification_states")).rows).toHaveLength(0);
+    await expect(db.query("insert into public.notification_states(company_id,key) values ($1,'x')", [company])).rejects.toThrow();
+    expect((await db.query("delete from public.notification_states returning key")).rows).toHaveLength(0);
+    await as(null);
+    await expect(db.query("select * from public.notification_states")).rejects.toThrow();
   });
 });

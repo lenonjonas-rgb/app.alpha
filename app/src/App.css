@@ -2273,3 +2273,43 @@ td .record-link strong {
     break-inside: avoid;
   }
 }
+
+/* Sininho de notificações (topo, ao lado da engrenagem). */
+.notification-bell { position: relative; display: flex; }
+.notification-bell > .icon-button { position: relative; }
+.notification-count {
+  position: absolute; top: -4px; right: -6px; min-width: 17px; height: 17px; padding: 0 4px;
+  border-radius: 9px; background: var(--red); color: #fff; font-size: 10px; font-weight: 700;
+  line-height: 17px; text-align: center; pointer-events: none;
+}
+.notification-popup {
+  position: fixed; inset: auto; margin: 0; padding: 0; width: min(420px, calc(100vw - 16px));
+  overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; background: #fff;
+  color: var(--graphite); box-shadow: 0 12px 36px #17171c26;
+}
+.notification-popup::backdrop { background: transparent; }
+.notification-head {
+  position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; justify-content: space-between;
+  align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); background: #fff;
+}
+.notification-head > div { display: flex; gap: 12px; }
+.notification-head .text-button { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; }
+.notification-error { margin: 10px 14px 0; color: var(--red-dark); font-size: 12px; }
+.notification-empty { margin: 0; padding: 24px 14px; color: var(--muted); font-size: 12px; text-align: center; }
+.notification-list { list-style: none; margin: 0; padding: 0; }
+.notification-item { display: flex; align-items: flex-start; gap: 4px; padding: 4px 8px 4px 4px; border-bottom: 1px solid var(--line); }
+.notification-item:last-child { border-bottom: 0; }
+.notification-item.unread { background: #f4f8fa; }
+.notification-open {
+  flex: 1; min-width: 0; display: flex; gap: 10px; align-items: flex-start; padding: 10px; border: 0;
+  background: transparent; color: inherit; text-align: left; cursor: pointer; border-radius: 6px;
+}
+.notification-open:hover { background: #00000008; }
+.notification-open > svg { flex: none; margin-top: 2px; color: var(--blue); }
+.notification-item.urgent .notification-open > svg { color: var(--amber); }
+.notification-open span { display: grid; gap: 3px; min-width: 0; }
+.notification-open strong { font-size: 12px; font-weight: 500; }
+.notification-item.unread .notification-open strong { font-weight: 700; }
+.notification-open small { color: var(--muted); font-size: 11px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.notification-actions { display: flex; gap: 2px; padding-top: 6px; }
+.notification-actions .icon-button { color: var(--muted); }
