@@ -9,6 +9,7 @@ import {
   ArrowRight,
   ArrowRightLeft,
   BarChart3,
+  Bell,
   CalendarDays,
   Check,
   ChevronLeft,
@@ -118,6 +119,7 @@ const SalesPanel = lazy(() =>
 const PreferencesPanel = lazy(() =>
   import("./PreferencesPanel").then((module) => ({ default: module.PreferencesPanel })),
 );
+const ServiceRequestsPanel = lazy(() => import("./ServiceRequestsPanel"));
 
 type View =
   | "agenda"
@@ -131,6 +133,7 @@ type View =
   | "finance"
   | "questionnaires"
   | "settings"
+  | "requests"
   | "preferences";
 const navigation: {
   id: View;
@@ -147,6 +150,7 @@ const navigation: {
     group: "Operação",
   },
   { id: "quotes", label: "Orçamentos", icon: LayoutList, group: "Operação" },
+  { id: "requests", label: "Chamados", icon: Bell, group: "Operação" },
   { id: "sales", label: "Vendas", icon: ArrowRightLeft, group: "Operação" },
   { id: "clients", label: "Clientes", icon: Users, group: "Cadastros" },
   { id: "equipment", label: "Equipamentos", icon: Wrench, group: "Cadastros" },
@@ -968,10 +972,12 @@ export default function App() {
                             ? `${database.quotes.length} propostas registradas`
                             : view === "reports"
                               ? "Indicadores operacionais e exportação de dados"
-                              : database.settings.company}
+                              : view === "requests"
+                                ? "Chamados abertos pelas academias pelo QR code dos equipamentos"
+                                : database.settings.company}
               </p>
             </div>
-            {view !== "settings" && view !== "preferences" && view !== "reports" && view !== "questionnaires" && view !== "finance" && view !== "sales" && view !== "equipment" &&
+            {view !== "settings" && view !== "preferences" && view !== "reports" && view !== "questionnaires" && view !== "finance" && view !== "sales" && view !== "equipment" && view !== "requests" &&
               (view !== "stock" || stockTab === "products" || stockTab === "services") && (
               <button
                 className="button primary"
@@ -1870,6 +1876,10 @@ export default function App() {
               onEditProposal={(id) => openEditor("quote", id, "proposal")} />
           </Suspense>}
           {view === "questionnaires" && <QuestionnaireCatalog data={database} commit={commit} onSuccess={setNotice} />}
+          {view === "requests" && <Suspense fallback={<p role="status">Carregando chamados…</p>}>
+            <ServiceRequestsPanel data={database} commit={commit} cloud={cloud.enabled}
+              onSuccess={setNotice} onOpenOrder={openFullOrder} />
+          </Suspense>}
           {view === "settings" && (
             <SettingsPanel
               data={database}
@@ -1951,6 +1961,7 @@ export default function App() {
         client={database.clients.find((client) => client.id === clientEquipmentId)!}
         data={database}
         commit={commit}
+        companyId={cloud.enabled ? cloud.companyId : null}
         onClose={() => setClientEquipmentId("")}
         onEdit={() => { const id = clientEquipmentId; setClientEquipmentId(""); openEditor("client", id); }}
         onEditUnit={(id) => { setClientEquipmentId(""); openEditor("equipment", id); }}
@@ -2422,7 +2433,7 @@ function SettingsPanel({
       </nav>
       {category === "acesso" && <section className="settings-section">
         <div className="section-heading"><h2>Usuários e acesso</h2></div>
-        {cloud && role === "owner" && <UserSettings />}
+        {cloud && role === "owner" && <UserSettings clients={data.clients} />}
         {cloud && <PasswordSettings />}
         {!cloud && <p>Gerenciamento de usuários e senhas fica disponível quando a autenticação em nuvem está configurada.</p>}
       </section>}

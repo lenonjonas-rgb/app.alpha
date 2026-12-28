@@ -2,16 +2,19 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { supabase } from "./supabase";
 import { errorMessage } from "./useDatabase";
-import { roleLabels } from "./userAccess";
+import { companyRoles, roleLabels } from "./userAccess";
 import { TechnicianSettings } from "./TechnicianSettings";
+import type { Client } from "./domain";
 
 const usersSchema = z.array(z.object({
   userId: z.uuid(), name: z.string(), login: z.string(),
-  role: z.enum(["owner", "admin", "technician", "manager"]),
+  role: z.enum(companyRoles),
+  clientId: z.string().nullish(),
 }));
 const createdSchema = z.object({ username: z.string(), userId: z.uuid() });
 
-export function UserSettings() {
+export function UserSettings({ clients }: { clients: Client[] }) {
+  const [newRole, setNewRole] = useState("technician");
   const [users, setUsers] = useState<z.infer<typeof usersSchema>>([]);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -30,7 +33,7 @@ export function UserSettings() {
   useEffect(() => { void Promise.resolve().then(refresh).catch((cause) => setError(errorMessage(cause))); }, [refresh]);
   return <section className="settings-section">
     <h2>Usuários e níveis</h2>
-    <p><strong>Master:</strong> acesso completo e gestão de usuários. <strong>Administrativo:</strong> agenda, clientes, orçamentos, relatórios e operação do painel, sem criar usuários ou alterar níveis. <strong>Técnico:</strong> apenas seus atendimentos no portal/app.</p>
+    <p><strong>Master:</strong> acesso completo e gestão de usuários. <strong>Administrativo:</strong> agenda, clientes, orçamentos, relatórios e operação do painel, sem criar usuários ou alterar níveis. <strong>Técnico:</strong> apenas seus atendimentos no portal/app. <strong>Cliente (academia):</strong> vê somente os equipamentos e chamados da academia vinculada e abre chamados pelo QR code dos equipamentos.</p>
     <p>O login usa o primeiro nome: joao.aupha, joao2.aupha… A conta Master existente continua entrando com seu e-mail. Entregue a senha inicial em um canal privado; cada usuário pode alterá-la depois.</p>
     {error && <p role="alert" className="error-message">{error}</p>}
     {message && <p role="status">{message}</p>}
@@ -44,6 +47,7 @@ export function UserSettings() {
         const result = await supabase.functions.invoke("manage-users", { body: {
           name: String(fields.get("name")).trim(), role: fields.get("role"),
           password: fields.get("password"), requestId: requestId.current,
+          ...(newRole === "client" ? { clientId: fields.get("clientId") } : {}),
         } });
         if (result.error) {
           let detail = "";
@@ -54,7 +58,7 @@ export function UserSettings() {
           throw new Error(detail || "Não foi possível confirmar o cadastro. Atualize a lista antes de tentar novamente.");
         }
         const account = createdSchema.parse(result.data);
-        form.reset(); requestId.current = crypto.randomUUID();
+        form.reset(); setNewRole("technician"); requestId.current = crypto.randomUUID();
         setMessage(`Usuário criado: ${account.username}. Informe o login e a senha inicial ao usuário.`);
         await refresh();
       } catch (cause) { setError(errorMessage(cause)); }
@@ -62,7 +66,13 @@ export function UserSettings() {
     }}>
       <div className="form-grid">
         <label className="field">Nome completo<input name="name" required maxLength={100} disabled={busy} onChange={() => { requestId.current = crypto.randomUUID(); }} /></label>
-        <label className="field">Nível<select name="role" disabled={busy} onChange={() => { requestId.current = crypto.randomUUID(); }}><option value="technician">Técnico</option><option value="admin">Administrativo</option></select></label>
+        <label className="field">Nível<select name="role" value={newRole} disabled={busy} onChange={(event) => { setNewRole(event.target.value); requestId.current = crypto.randomUUID(); }}>
+          <option value="technician">Técnico</option><option value="admin">Administrativo</option><option value="client">Cliente (academia)</option>
+        </select></label>
+        {newRole === "client" && <label className="field">Academia<select name="clientId" required disabled={busy} defaultValue="" onChange={() => { requestId.current = crypto.randomUUID(); }}>
+          <option value="" disabled>Selecione a academia</option>
+          {clients.filter((client) => client.active).map((client) => <option key={client.id} value={client.id}>{client.name}</option>)}
+        </select></label>}
         <label className="field">Senha inicial<input name="password" type="password" required minLength={12} maxLength={128} autoComplete="new-password" disabled={busy} onChange={() => { requestId.current = crypto.randomUUID(); }} /></label>
       </div>
       <button className="button primary" disabled={busy || loading}>{busy ? "Criando…" : "Criar usuário"}</button>
@@ -75,7 +85,8 @@ export function UserSettings() {
     {loading ? <p>Carregando usuários…</p> : <div className="table-wrap"><table>
       <thead><tr><th>Nome</th><th>Login</th><th>Nível</th></tr></thead>
       <tbody>{users.map((user) => <tr key={user.userId}><td>{user.name}</td><td>{user.login}</td><td>
-        {user.role === "owner" ? "Master (protegido)" : <select aria-label={`Nível de ${user.name}`} value={user.role} disabled={busy} onChange={async (event) => {
+        {user.role === "owner" ? "Master (protegido)" : user.role === "client"
+          ? `Cliente · ${clients.find((client) => client.id === user.clientId)?.name ?? "academia removida"}` : <select aria-label={`Nível de ${user.name}`} value={user.role} disabled={busy} onChange={async (event) => {
           const role = event.target.value;
           if (role !== "admin" && role !== "technician") return;
           if (!window.confirm(`Alterar ${user.name} para ${roleLabels[role]}? Isso muda o acesso aos dados da empresa.`)) return;

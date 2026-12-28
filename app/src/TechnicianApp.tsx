@@ -84,6 +84,10 @@ export default function TechnicianApp() {
       .order("created_at", { ascending: true }).limit(1).maybeSingle()
       .then(({ data }) => {
         if (!alive) return;
+        if (data?.role === "client") {
+          location.replace(`${location.pathname}?cliente=1`);
+          return;
+        }
         const master = data?.role === "owner";
         setIsMaster(master);
         if (master && Capacitor.isNativePlatform() && masterOpensPanel("owner", localStorage.getItem(apkViewKey)))

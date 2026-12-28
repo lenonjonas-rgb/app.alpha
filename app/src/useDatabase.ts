@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { User } from "@supabase/supabase-js";
+import { Capacitor } from "@capacitor/core";
 import { z } from "zod";
 import {
   databaseSchema,
@@ -16,7 +17,12 @@ import {
   supabase,
 } from "./supabase";
 import type { CloudScreenMode } from "./CloudAccess";
-import { displayLogin, loginEmail } from "./userAccess";
+import {
+  readStoredCompanyCache,
+  removeStoredCompanyCache,
+  writeStoredCompanyCache,
+} from "./companyCache";
+import { browserSessionExpired, companyRoles, displayLogin, loginEmail } from "./userAccess";
 import type { CompanyRole } from "./userAccess";
 
 type DatabaseState = {
@@ -36,13 +42,26 @@ const companyCacheVersion = 2;
 const companyCacheKey = (userId: string) =>
   `alpha-tec.company-cache.v1.${userId}`;
 
-function readCompanyCache(userId: string): CompanyCache | null {
+// Cache writes and removals run in order so an older revision never overwrites a newer one.
+let cacheQueue: Promise<void> = Promise.resolve();
+function queueCacheTask(task: () => Promise<void>) {
+  cacheQueue = cacheQueue.then(task).catch((error: unknown) => {
+    console.warn("Não foi possível atualizar o cache local da empresa.", error);
+  });
+  return cacheQueue;
+}
+
+function removeCompanyCache(userId: string) {
+  return queueCacheTask(() => removeStoredCompanyCache(companyCacheKey(userId)));
+}
+
+async function readCompanyCache(userId: string): Promise<CompanyCache | null> {
   try {
-    const saved = sessionStorage.getItem(companyCacheKey(userId));
-    if (!saved) return null;
-    const cache = JSON.parse(saved) as CompanyCache;
+    await cacheQueue;
+    const cache = (await readStoredCompanyCache(companyCacheKey(userId))) as CompanyCache | null;
+    if (!cache) return null;
     if (cache.version !== companyCacheVersion) {
-      sessionStorage.removeItem(companyCacheKey(userId));
+      void removeCompanyCache(userId);
       return null;
     }
     if (
@@ -54,12 +73,8 @@ function readCompanyCache(userId: string): CompanyCache | null {
       throw new Error("Cache local da empresa inválido.");
     return { ...cache, data: validateDatabase(cache.data) };
   } catch (error) {
-    console.warn("Não foi possível restaurar o cache temporário da empresa.", error);
-    try {
-      sessionStorage.removeItem(companyCacheKey(userId));
-    } catch (removeError) {
-      console.warn("Não foi possível remover o cache temporário inválido.", removeError);
-    }
+    console.warn("Não foi possível restaurar o cache local da empresa.", error);
+    void removeCompanyCache(userId);
     return null;
   }
 }
@@ -70,14 +85,10 @@ function writeCompanyCache(
   revision: number,
   data: Database,
 ) {
-  try {
-    sessionStorage.setItem(
-      companyCacheKey(userId),
-      JSON.stringify({ version: companyCacheVersion, companyId, revision, data }),
-    );
-  } catch (error) {
-    console.warn("Não foi possível atualizar o cache temporário da empresa.", error);
-  }
+  void queueCacheTask(() => writeStoredCompanyCache(
+    companyCacheKey(userId),
+    { version: companyCacheVersion, companyId, revision, data },
+  ));
 }
 
 type QuoteApproval = NonNullable<Quote["approval"]>;
@@ -196,27 +207,28 @@ export function useDatabase() {
       setState({ data: null, error: "", loading: false });
       return false;
     }
-    const memberRole = z.enum(["owner", "admin", "manager", "technician"]).parse(membership.data.role);
+    const memberRole = z.enum(companyRoles).parse(membership.data.role);
     setRole(memberRole);
-    if (memberRole === "technician") {
-      location.replace(`${location.pathname}?tecnico=1`);
+    if (memberRole === "technician" || memberRole === "client") {
+      void removeCompanyCache(userId);
+      location.replace(`${location.pathname}?${memberRole === "technician" ? "tecnico" : "cliente"}=1`);
       return false;
     }
-    if (memberRole !== "owner" && memberRole !== "admin")
+    if (memberRole !== "owner" && memberRole !== "admin") {
+      void removeCompanyCache(userId);
       throw new Error("Nível sem acesso ao painel. Solicite ao Master o ajuste do seu usuário.");
+    }
     companyId.current = membership.data.company_id;
     setCompanyScope(membership.data.company_id);
-    const cache = bypassCache ? null : readCompanyCache(userId);
+    const cache = bypassCache ? null : await readCompanyCache(userId);
+    if (activeUserId.current !== userId || loadId !== loadSequence.current)
+      return false;
     if (cache && cache.companyId === membership.data.company_id) {
       current.current = cache.data;
       setCloudSyncState("loading");
       setState({ data: cache.data, error: "", loading: false });
     } else if (cache) {
-      try {
-        sessionStorage.removeItem(companyCacheKey(userId));
-      } catch (error) {
-        console.warn("Não foi possível remover o cache de outra empresa.", error);
-      }
+      void removeCompanyCache(userId);
     }
     let cachedData: { payload: Database; revision: number } | null = null;
     if (cache && cache.companyId === membership.data.company_id) {
@@ -289,6 +301,12 @@ export function useDatabase() {
       if (nextUser && activeUserId.current === nextUser.id) {
         setUser(nextUser);
         return;
+      }
+      if (!nextUser && activeUserId.current) void removeCompanyCache(activeUserId.current);
+      // Sessão do navegador com mais de 4 horas: não reabre o cache; o limite global encerra a sessão.
+      if (nextUser && browserSessionExpired(nextUser, Capacitor.isNativePlatform())) {
+        void removeCompanyCache(nextUser.id);
+        nextUser = null;
       }
       activeUserId.current = nextUser?.id ?? null;
       loadSequence.current += 1;
@@ -388,13 +406,7 @@ export function useDatabase() {
     try {
       const result = await supabase.auth.signOut();
       if (result.error) throw result.error;
-      if (user) {
-        try {
-          sessionStorage.removeItem(companyCacheKey(user.id));
-        } catch (error) {
-          console.warn("Não foi possível remover o cache temporário ao sair.", error);
-        }
-      }
+      if (user) void removeCompanyCache(user.id);
     } catch (error) {
       setCloudError(errorMessage(error));
       setCloudMode("unavailable");
@@ -541,6 +553,7 @@ export function useDatabase() {
       email: displayLogin(user?.email ?? ""),
       userId: user?.id ?? null,
       role,
+      companyId: companyScope || null,
       busy: cloudBusy,
       syncState: cloudSyncState,
       saveVersion: cloudSaveVersion,

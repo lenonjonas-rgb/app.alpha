@@ -68,6 +68,13 @@ vi.mock("./supabase", () => ({
 }));
 import { errorMessage, useDatabase } from "./useDatabase";
 
+const companyCache = vi.hoisted(() => new Map<string, unknown>());
+vi.mock("./companyCache", () => ({
+  readStoredCompanyCache: async (key: string) => structuredClone(companyCache.get(key) ?? null),
+  writeStoredCompanyCache: async (key: string, value: unknown) => { companyCache.set(key, structuredClone(value)); },
+  removeStoredCompanyCache: async (key: string) => { companyCache.delete(key); },
+}));
+
 const user: User = {
   id: "owner", email: "owner@example.test", aud: "authenticated",
   created_at: "2026-01-01T12:00:00Z", app_metadata: {}, user_metadata: {},
@@ -103,6 +110,7 @@ beforeEach(() => {
   server.error = null;
   server.reads = [];
   server.rpc.mockReset();
+  companyCache.clear();
   const storage = new Map<string, string>();
   vi.stubGlobal("sessionStorage", {
     getItem: (key: string) => storage.get(key) ?? null,
@@ -140,7 +148,8 @@ describe("sincronização da empresa", () => {
     pending.resolve();
     await save;
     expect(confirmed).toHaveBeenCalledOnce();
-    sessionStorage.removeItem(cacheKey);
+    await vi.waitFor(() => expect(companyCache.has(cacheKey)).toBe(true));
+    companyCache.delete(cacheKey);
     await render().cloud.retry();
     const reloaded = render().data!;
     const quote = saveAssemblyImport(reloaded, {
@@ -193,7 +202,7 @@ describe("sincronização da empresa", () => {
     }, "2000-01-01T00:00:00.000Z");
     const saved = structuredClone(optimistic);
     Object.assign(saved.quotes[0].approval!, officialApproval);
-    sessionStorage.setItem(cacheKey, JSON.stringify({ companyId: "company", revision: 1, data: optimistic }));
+    companyCache.set(cacheKey, { companyId: "company", revision: 1, data: optimistic });
     server.data = saved;
     server.revision = 1;
     await start();
@@ -243,16 +252,14 @@ describe("sincronização da empresa", () => {
   });
 
   it("valida a revisão do cache sem baixar novamente o documento, inclusive na revisão zero", async () => {
-    sessionStorage.setItem(cacheKey,
-      JSON.stringify({ version: 2, companyId: "company", revision: 0, data: server.data }));
+    companyCache.set(cacheKey, { version: 2, companyId: "company", revision: 0, data: server.data });
     await start();
     await vi.waitFor(() => expect(render().cloud.syncState).toBe("synced"));
     expect(server.reads).toEqual(["company_data:revision"]);
   });
 
   it("baixa a versão nova quando a revisão do servidor mudou", async () => {
-    sessionStorage.setItem(cacheKey,
-      JSON.stringify({ version: 2, companyId: "company", revision: 0, data: demoDatabase() }));
+    companyCache.set(cacheKey, { version: 2, companyId: "company", revision: 0, data: demoDatabase() });
     const updated = demoDatabase();
     updated.settings.company = "Empresa atualizada";
     server.data = updated;
@@ -338,6 +345,19 @@ describe("sincronização da empresa", () => {
     expect(render().cloud.mode).toBe("login");
     expect(render().data).toBeNull();
     expect(server.reads).toHaveLength(1);
+  });
+
+  it("reabre a empresa pelo cache salvo em uma visita anterior e o apaga ao sair", async () => {
+    await start();
+    await vi.waitFor(() => expect(companyCache.has(cacheKey)).toBe(true));
+    cleanup?.();
+    hooks.slots = [];
+    server.reads = [];
+    await start();
+    await vi.waitFor(() => expect(render().cloud.syncState).toBe("synced"));
+    expect(server.reads).toEqual(["company_data:revision"]);
+    auth("SIGNED_OUT", null);
+    await vi.waitFor(() => expect(companyCache.has(cacheKey)).toBe(false));
   });
 
   it("explica o timeout sem atribuí-lo incorretamente ao carregamento", () => {

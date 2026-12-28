@@ -56,20 +56,25 @@ export function manageUsersHandler(env: Environment, fetcher: typeof fetch = fet
       if (!fields || typeof fields !== "object" || Array.isArray(fields)) throw new Error("Cadastro inválido.");
       if (typeof fields.name !== "string" || !fields.name.trim() || fields.name.trim().length > 100
         || typeof fields.password !== "string" || fields.password.length < 12 || fields.password.length > 128
-        || (fields.role !== "technician" && fields.role !== "admin")
+        || (fields.role !== "technician" && fields.role !== "admin" && fields.role !== "client")
+        || (fields.role === "client") !== (typeof fields.clientId === "string" && fields.clientId.trim().length > 0)
+        || (fields.clientId !== undefined && (typeof fields.clientId !== "string" || fields.clientId.length > 200))
         || typeof fields.requestId !== "string" || !uuid.test(fields.requestId)) {
-        throw new Error("Informe nome, nível e senha de 12 a 128 caracteres.");
+        throw new Error("Informe nome, nível, academia (para clientes) e senha de 12 a 128 caracteres.");
       }
       base = firstNameBase(fields.name);
     } catch (cause) {
       return response(400, { error: cause instanceof Error ? cause.message : "Cadastro inválido." });
     }
     let reservation: Reservation;
+    // p_client_id is only sent for gym users so staff creation keeps working before the client-portal migration.
+    const reserveArgs = {
+      p_master: master, p_request_id: fields.requestId, p_base: base,
+      p_name: fields.name, p_role: fields.role,
+      ...(fields.role === "client" ? { p_client_id: String(fields.clientId).trim() } : {}),
+    };
     try {
-      reservation = await rpc("reserve_company_user", {
-        p_master: master, p_request_id: fields.requestId, p_base: base,
-        p_name: fields.name, p_role: fields.role,
-      });
+      reservation = await rpc("reserve_company_user", reserveArgs);
       if (reservation.userId) return response(200, reservation);
     } catch (cause) {
       return response(409, { error: cause instanceof Error ? cause.message : "Não foi possível reservar o login." });
@@ -89,10 +94,7 @@ export function manageUsersHandler(env: Environment, fetcher: typeof fetch = fet
     } catch (cause) {
       // A timeout may occur after a successful database commit. Confirm before removing Auth.
       try {
-        const completed: Reservation = await rpc("reserve_company_user", {
-          p_master: master, p_request_id: fields.requestId, p_base: base,
-          p_name: fields.name, p_role: fields.role,
-        });
+        const completed: Reservation = await rpc("reserve_company_user", reserveArgs);
         if (completed.userId) return response(200, completed);
       } catch {
         // A non-complete reservation is expected here; deletion is FK-protected if it committed.

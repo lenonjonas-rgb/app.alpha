@@ -3,12 +3,23 @@ import type { ReactNode } from "react";
 import { Capacitor } from "@capacitor/core";
 import { z } from "zod";
 import { supabase } from "./supabase";
-import { administratorPortalUrl } from "./userAccess";
+import { administratorPortalUrl, companyRoles, equipmentPageTarget } from "./userAccess";
 import { errorMessage } from "./useDatabase";
+import { enforceBrowserSessionLimit } from "./sessionLimit";
 const TechnicianApp = lazy(() => import("./TechnicianApp"));
+const EquipmentPage = lazy(() => import("./EquipmentPage"));
+const ClientPortal = lazy(() => import("./ClientPortal"));
 
 export function ApplicationRoot({ administrator }: { administrator: ReactNode }) {
-  return new URLSearchParams(location.search).get("tecnico") === "1"
+  useEffect(() => {
+    if (!supabase || Capacitor.isNativePlatform()) return;
+    return enforceBrowserSessionLimit(supabase);
+  }, []);
+  const params = new URLSearchParams(location.search);
+  const equipment = equipmentPageTarget(location.search);
+  if (equipment) return <Suspense fallback={<p role="status">Carregando equipamento…</p>}><EquipmentPage {...equipment} /></Suspense>;
+  if (params.get("cliente") === "1") return <Suspense fallback={<p role="status">Carregando portal…</p>}><ClientPortal /></Suspense>;
+  return params.get("tecnico") === "1"
     ? <TechnicianPortal />
     : administrator;
 }
@@ -39,8 +50,12 @@ function TechnicianPortal() {
           if (!active || request !== sequence) return;
           if (membership.error) throw membership.error;
           if (!membership.data) throw new Error("Conta sem vínculo com uma empresa. Contate o administrador.");
-          const role = z.enum(["owner", "admin", "manager", "technician"]).parse(membership.data.role);
+          const role = z.enum(companyRoles).parse(membership.data.role);
           checkedUserId = session.user.id;
+          if (role === "client") {
+            location.replace(`${location.pathname}?cliente=1`);
+            return;
+          }
           const target = administratorPortalUrl(role, false, location.href);
           if (target) {
             location.replace(target);

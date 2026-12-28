@@ -3,13 +3,16 @@ import { Modal } from "./components";
 import { displayDate, getOrderDetails } from "./domain";
 import type { Client, Database } from "./domain";
 import { clientEquipmentHistory, linkClientEquipment, unlinkClientEquipment } from "./equipmentCatalogData";
+import { printEquipmentLabels } from "./equipmentLabels";
 import { questionAnswerText } from "./questionnaireAnswers";
 import { errorMessage } from "./useDatabase";
 
-export function ClientEquipment({ client, data, commit, onClose, onEdit, onEditUnit, onCreateTask, onOpenOrder }: {
+export function ClientEquipment({ client, data, commit, companyId, onClose, onEdit, onEditUnit, onCreateTask, onOpenOrder }: {
   client: Client;
   data: Database;
   commit: (update: (current: Database) => Database) => void | Promise<void>;
+  /** Empresa na nuvem; sem ela (modo local) não há página pública para o QR code. */
+  companyId?: string | null;
   onClose: () => void;
   onEdit: () => void;
   onEditUnit?: (equipmentId: string) => void;
@@ -51,6 +54,13 @@ export function ClientEquipment({ client, data, commit, onClose, onEdit, onEditU
     setSelected((current) => current.filter((id) => !ids.includes(id)));
     void save((current) => unlinkClientEquipment(current, client.id, ids),
       chosen.length === 1 ? "Equipamento desvinculado. O histórico foi mantido." : `${chosen.length} equipamentos desvinculados. O histórico foi mantido.`);
+  }
+  async function printLabels(chosen: typeof units) {
+    if (!companyId || !chosen.length) return;
+    setError(""); setNotice("");
+    try {
+      await printEquipmentLabels(chosen, { origin: location.origin, companyId, company: data.settings.company, client: client.name });
+    } catch (cause) { setError(errorMessage(cause)); }
   }
   return <Modal title={`Cadastro do cliente · ${client.name}`} onClose={onClose} wide>
     <div className="modal-body client-equipment">
@@ -124,7 +134,11 @@ export function ClientEquipment({ client, data, commit, onClose, onEdit, onEditU
         {units.length > 0 && <div className="row-actions">
           <button type="button" className="button secondary" disabled={!selectedUnits.length}
             onClick={() => unlink(selectedUnits.map((unit) => unit.id))}>Desvincular selecionados ({selectedUnits.length})</button>
+          {companyId && <button type="button" className="button secondary"
+            onClick={() => void printLabels(selectedUnits.length ? selectedUnits : units)}>
+            Imprimir etiquetas QR ({selectedUnits.length || units.length})</button>}
         </div>}
+        {units.length > 0 && companyId && <p>Cada etiqueta QR abre, pela câmera do celular, o histórico de manutenção do equipamento; o usuário da academia também abre chamados por ela.</p>}
         <div className="table-scroll"><table>
           <thead><tr>
             <th>{units.length > 0 && <input type="checkbox" aria-label="Selecionar todos os equipamentos vinculados"
@@ -142,6 +156,7 @@ export function ClientEquipment({ client, data, commit, onClose, onEdit, onEditU
               <button className="text-button" aria-label={`Histórico de ${unit.assetCode ?? unit.serial}`} onClick={() => setHistoryId(unit.id)}>Histórico</button>
               {!unit.unlinked && <>
                 {onEditUnit && <button className="text-button" aria-label={`Editar ${unit.assetCode ?? unit.serial}`} onClick={() => onEditUnit(unit.id)}>Editar</button>}
+                {companyId && <button className="text-button" aria-label={`Etiqueta QR de ${unit.assetCode ?? unit.serial}`} onClick={() => void printLabels([unit])}>Etiqueta QR</button>}
                 <button className="text-button" aria-label={`Criar tarefa para ${unit.assetCode ?? unit.serial}`} onClick={() => onCreateTask(unit.id)} disabled={!client.active}>Criar tarefa</button>
                 <button className="text-button" aria-label={`Desvincular ${unit.assetCode ?? unit.serial}`} onClick={() => unlink([unit.id])}>Desvincular</button>
               </>}

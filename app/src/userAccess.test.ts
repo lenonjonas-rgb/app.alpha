@@ -59,7 +59,8 @@ describe("Logins e criação de usuários", () => {
     expect(fetcher.mock.calls[1][1]?.headers).toMatchObject({ Authorization: "Bearer caller-token" });
   });
   it("valida nível e senha, incluindo tentativa de criar Master", async () => {
-    for (const invalid of [{ ...fields, role: "owner" }, { ...fields, password: "curta" }, { ...fields, requestId: "invalid" }]) {
+    for (const invalid of [{ ...fields, role: "owner" }, { ...fields, password: "curta" }, { ...fields, requestId: "invalid" },
+      { ...fields, role: "client" }, { ...fields, clientId: "academia-1" }]) {
       const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(reply({ id: master })).mockResolvedValueOnce(reply([]));
       expect((await manageUsersHandler(env, fetcher)(request(invalid))).status).toBe(400);
       expect(fetcher).toHaveBeenCalledTimes(2);
@@ -76,6 +77,17 @@ describe("Logins e criação de usuários", () => {
     expect(await result.json()).toEqual({ username: "joao2.aupha", userId: user });
     expect(JSON.parse(String(fetcher.mock.calls[3][1]?.body))).toMatchObject({ email: "joao2.aupha@users.aupha.invalid", email_confirm: true });
     expect(fetcher.mock.calls[3][1]?.headers).toMatchObject({ Authorization: "Bearer server-only-key" });
+    expect(JSON.parse(String(fetcher.mock.calls[2][1]?.body))).not.toHaveProperty("p_client_id");
+  });
+  it("cria o usuário da academia enviando o cliente vinculado", async () => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(reply({ id: master })).mockResolvedValueOnce(reply([]))
+      .mockResolvedValueOnce(reply({ username: "joao.aupha", userId: null }))
+      .mockResolvedValueOnce(reply({ id: user }))
+      .mockResolvedValueOnce(reply({ username: "joao.aupha", userId: user }));
+    const result = await manageUsersHandler(env, fetcher)(request({ ...fields, role: "client", clientId: " academia-1 " }));
+    expect(result.status).toBe(201);
+    expect(JSON.parse(String(fetcher.mock.calls[2][1]?.body))).toMatchObject({ p_role: "client", p_client_id: "academia-1" });
   });
   it("repetição de operação concluída não cria duas contas", async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(reply({ id: master })).mockResolvedValueOnce(reply([]))

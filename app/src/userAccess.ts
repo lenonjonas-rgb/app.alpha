@@ -1,5 +1,32 @@
-export const roleLabels = { owner: "Master", admin: "Administrativo", technician: "Técnico", manager: "Gestor legado" } as const;
+export const roleLabels = { owner: "Master", admin: "Administrativo", technician: "Técnico", manager: "Gestor legado", client: "Cliente (academia)" } as const;
 export type CompanyRole = keyof typeof roleLabels;
+export const companyRoles = ["owner", "admin", "manager", "technician", "client"] as const;
+
+/** Sessões abertas no navegador expiram 4 horas após o login; no APK o login permanece. */
+export const browserSessionLimitMs = 4 * 60 * 60 * 1000;
+export function browserSessionExpiresAt(user: { last_sign_in_at?: string | null }): number {
+  const start = Date.parse(user.last_sign_in_at ?? "");
+  return Number.isFinite(start) ? start + browserSessionLimitMs : 0;
+}
+export function browserSessionExpired(user: { last_sign_in_at?: string | null }, native: boolean, now = Date.now()): boolean {
+  const expiresAt = browserSessionExpiresAt(user);
+  return !native && expiresAt > 0 && expiresAt <= now;
+}
+
+export function equipmentPageUrl(origin: string, companyId: string, equipmentId: string): string {
+  const url = new URL("/", origin);
+  url.searchParams.set("empresa", companyId);
+  url.searchParams.set("equipamento", equipmentId);
+  return url.href;
+}
+export function equipmentPageTarget(search: string): { companyId: string; equipmentId: string } | null {
+  const params = new URLSearchParams(search);
+  const companyId = params.get("empresa") ?? "";
+  const equipmentId = params.get("equipamento") ?? "";
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(companyId)) return null;
+  if (!equipmentId || equipmentId.length > 200) return null;
+  return { companyId, equipmentId };
+}
 
 export function administratorPortalUrl(role: CompanyRole, native: boolean, href: string): string | null {
   if (native || (role !== "owner" && role !== "admin")) return null;
