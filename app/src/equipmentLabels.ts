@@ -35,7 +35,7 @@ export async function equipmentLabelsHtml(units: Equipment[], options: Equipment
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Etiquetas QR · ${escapeHtml(options.client)}</title><style>
 body{font-family:Arial,sans-serif;margin:8mm;color:#111}h1{font-size:14px;margin:0 0 6mm}main{display:grid;grid-template-columns:repeat(auto-fill,90mm);gap:4mm}
 figure{margin:0;border:1px dashed #999;padding:3mm;display:flex;gap:3mm;align-items:center;break-inside:avoid;height:44mm;box-sizing:border-box}
-.code{display:grid;justify-items:center;gap:1mm}.code img{width:32mm;height:32mm}.number{font-family:monospace;font-size:15px;font-weight:700;letter-spacing:.5px}.extra{font-size:7px;color:#555}
+.code{display:grid;justify-items:center;gap:1mm}.code img{width:32mm;height:32mm}.number{font-family:monospace;font-size:18px;font-weight:700;letter-spacing:.5px}.extra{font-size:7px;color:#555}
 figcaption{display:grid;gap:1mm;font-size:9px;overflow:hidden;flex:1;text-align:center}figcaption strong{font-size:10px}
 .brand{display:grid;justify-items:center;gap:1mm;border-top:1px solid #ddd;padding-top:1.5mm}.brand em{font-style:normal;font-size:9px}
 .logo{max-width:40mm;max-height:12mm;object-fit:contain}.company{font-size:12px}

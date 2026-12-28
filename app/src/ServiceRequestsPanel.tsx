@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
+import { equipmentDisplayCode } from "./domain";
 import type { Database } from "./domain";
-import { addServiceRequestOrder, displayDateTime, serviceRequestListSchema, serviceRequestSchema } from "./serviceRequests";
+import { addServiceRequestOrder, displayDateTime, formatServiceRequestNumber, serviceRequestListSchema, serviceRequestSchema, serviceRequestStatusLabel } from "./serviceRequests";
 import type { ServiceRequest, ServiceRequestStatus } from "./serviceRequests";
 import { supabase } from "./supabase";
 import { errorMessage } from "./useDatabase";
@@ -69,16 +70,17 @@ export default function ServiceRequestsPanel({ data, commit, cloud, onSuccess, o
     {!requests && !error && <p role="status">Carregando chamados…</p>}
     {requests && !visible.length && <p>Nenhum chamado nesta situação.</p>}
     {!!visible.length && <div className="table-scroll"><table>
-      <thead><tr><th>Aberto em</th><th>Academia</th><th>Equipamento</th><th>Problema relatado</th><th>Situação</th><th>Ações</th></tr></thead>
+      <thead><tr><th>Chamado</th><th>Aberto em</th><th>Academia</th><th>Equipamento</th><th>Problema relatado</th><th>Situação</th><th>Ações</th></tr></thead>
       <tbody>{visible.map((request) => {
         const equipment = data.equipment.find((item) => item.id === request.equipmentId);
         const busy = busyId === request.id;
         return <tr key={request.id}>
+          <td><strong>{formatServiceRequestNumber(request)}</strong></td>
           <td>{displayDateTime(request.createdAt)}<br /><small>{request.requesterName}</small></td>
           <td>{data.clients.find((client) => client.id === request.clientId)?.name ?? "Cliente removido"}</td>
-          <td>{equipment?.name ?? request.equipmentName}<br /><small className="equipment-code">{equipment?.assetCode ?? equipment?.serial ?? ""}</small></td>
+          <td>{equipment?.name ?? request.equipmentName}<br /><small className="equipment-code">{equipment ? equipmentDisplayCode(equipment) : ""}</small></td>
           <td className="preserve-lines">{request.description}{request.response && <><br /><small>Resposta: {request.response}</small></>}</td>
-          <td>{request.status}{request.orderCode && <><br /><small>{request.orderCode} · {request.orderSituation}</small></>}</td>
+          <td>{serviceRequestStatusLabel(request)}{request.orderCode && <><br /><small>{request.orderCode} · {request.orderSituation}</small></>}</td>
           <td><div className="row-actions">
             {request.orderId && <button type="button" className="text-button" onClick={() => onOpenOrder(request.orderId!)}>Abrir OS</button>}
             {request.status === "Aberto" && <button type="button" className="text-button" disabled={busy}

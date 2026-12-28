@@ -55,7 +55,7 @@ import { equipmentDefaultQuestionnaire, orderEquipmentQuestionnaires, replaceOrd
 import type { OrderEquipmentSelection } from "./questionnaires";
 import { ServiceLocationFields } from "./ServiceLocationFields";
 import { EquipmentModelPicker, EquipmentSelections } from "./EquipmentModelPicker";
-import { equipmentNumberAllocator, formatEquipmentNumber, selectEquipmentModel } from "./equipmentCatalogData";
+import { equipmentNumberAllocator, formatClientEquipmentNumber, selectEquipmentModel } from "./equipmentCatalogData";
 import { TravelPanel } from "./TravelPanel";
 import { assertTravelReady, routeTolls, sameTravelEndpoint, travelEndpoint, travelSchema } from "./travel";
 import type { Travel } from "./travel";
@@ -688,14 +688,16 @@ export function EditorModal({
               )
             )
               throw new Error("Este identificador já está em uso.");
+            const clientId = getText(form, "clientId");
+            const allocate = equipmentNumberAllocator(current);
             const record: Equipment = {
               id: recordId,
               name: equipmentName.trim(),
-              ...(equipment?.number
-                ? { number: equipment.number, assetCode: equipment.assetCode ?? formatEquipmentNumber(equipment.number) }
-                : equipmentNumberAllocator(current)()),
+              // O código interno (RG) nunca muda; o número da etiqueta é refeito só se a unidade mudar de academia.
+              ...(equipment?.assetCode ? { assetCode: equipment.assetCode } : { assetCode: allocate.code() }),
+              number: equipment?.number && equipment.clientId === clientId ? equipment.number : allocate.number(clientId),
               serial,
-              clientId: getText(form, "clientId"),
+              clientId,
               category: equipmentCategory,
               warranty: getText(form, "warranty"),
               notes: getText(form, "notes"),
@@ -1019,7 +1021,8 @@ export function EditorModal({
                   }
                 }} />
                 {equipment?.model && <p className="full">Modelo vinculado: {equipment.model.brand}{equipment.model.line ? ` · ${equipment.model.line}` : ""} · {equipment.model.name}. Deixe sem modelo para desvincular; nome, série e dados da unidade continuam independentes do catálogo.</p>}
-                {equipment?.assetCode && <label className="field full">Numeração permanente do equipamento (não pode ser alterada nem reaproveitada)<input value={equipment.assetCode} readOnly /></label>}
+                {equipment?.number && <label className="field">Número da etiqueta nesta academia<input value={formatClientEquipmentNumber(equipment.number)} readOnly /></label>}
+                {equipment?.assetCode && <label className="field">Código permanente do equipamento (não pode ser alterado nem reaproveitado)<input value={equipment.assetCode} readOnly /></label>}
                 <label className="field full">
                   Equipamento *
                   <input

@@ -569,6 +569,8 @@ export const databaseSchema = z.object({
     fuelPrice: money.default(0),
     kilometersPerLiter: z.number().nonnegative().max(1000).default(0),
     equipmentSequence: z.number().int().nonnegative().default(0),
+    /** Último número de etiqueta usado em cada academia (clientId); ausente = dados ainda na numeração global antiga. */
+    equipmentSequences: z.record(z.string(), z.number().int().nonnegative()).optional(),
     assistancePoint: servicePointSchema.optional(),
     assistanceAddress: z.string().max(2000).default(""),
     logo: z
@@ -1315,46 +1317,80 @@ export function changeQuoteStatus(
   });
 }
 
+/** Código interno permanente da unidade ("RG"): global na empresa e nunca reaproveitado. */
 export const formatEquipmentNumber = (number: number) => `EQ-${String(number).padStart(5, "0")}`;
-/** Número permanente da unidade; o código antigo só aparece enquanto a unidade ainda não foi numerada. */
+/** Número da etiqueta, contado por academia a partir de 01. */
+export const formatClientEquipmentNumber = (number: number) => `Nº ${String(number).padStart(2, "0")}`;
+/** Número da etiqueta na academia; o código só aparece enquanto a unidade ainda não foi numerada. */
 export const equipmentDisplayCode = (unit: Pick<Equipment, "number" | "assetCode" | "serial">) =>
-  unit.number ? formatEquipmentNumber(unit.number) : unit.assetCode || unit.serial;
-/** Código digitado manualmente que difere da numeração permanente (ex.: patrimônio da academia). */
+  unit.number ? formatClientEquipmentNumber(unit.number) : unit.assetCode || unit.serial;
+/** Código permanente (RG) ou patrimônio digitado, exibido em letra menor junto ao número da etiqueta. */
 export const equipmentExtraCode = (unit: Pick<Equipment, "number" | "assetCode">) =>
-  unit.number && unit.assetCode && unit.assetCode.toUpperCase() !== formatEquipmentNumber(unit.number) ? unit.assetCode : "";
+  unit.number && unit.assetCode ? unit.assetCode : "";
+
+const equipmentCodePattern = /^EQ-(\d{1,9})$/i;
 
 /**
- * Numeração permanente dos equipamentos: o contador nunca volta, mesmo após desvincular,
- * e um número já usado (inclusive em unidade desvinculada) nunca é reaproveitado.
+ * Numeração dos equipamentos: o código interno (RG) segue um contador global e o número da etiqueta
+ * um contador por academia. Nenhum dos dois volta, mesmo após desvincular, então números já usados
+ * (inclusive de unidades desvinculadas) nunca são reaproveitados.
  */
 export function equipmentNumberAllocator(data: Pick<Database, "equipment" | "settings">) {
   const taken = new Set(data.equipment.flatMap((item) => [item.serial.toUpperCase(), item.assetCode?.toUpperCase() ?? ""]));
-  let last = data.equipment.reduce((highest, item) => Math.max(highest, item.number ?? 0), data.settings.equipmentSequence);
-  return () => {
+  let lastCode = data.equipment.reduce((highest, item) =>
+    Math.max(highest, Number(equipmentCodePattern.exec(item.assetCode ?? "")?.[1] ?? 0)), data.settings.equipmentSequence);
+  const lastNumbers = new Map<string, number>();
+  const code = () => {
     let assetCode: string;
-    do assetCode = formatEquipmentNumber(++last);
+    do assetCode = formatEquipmentNumber(++lastCode);
     while (taken.has(assetCode));
     taken.add(assetCode);
-    return { number: last, assetCode };
+    return assetCode;
   };
+  const number = (clientId: string) => {
+    const last = lastNumbers.get(clientId) ?? data.equipment.reduce((highest, item) =>
+      item.clientId === clientId ? Math.max(highest, item.number ?? 0) : highest, data.settings.equipmentSequences?.[clientId] ?? 0);
+    lastNumbers.set(clientId, last + 1);
+    return last + 1;
+  };
+  return Object.assign((clientId: string) => ({ number: number(clientId), assetCode: code() }), { code, number });
 }
 
 const automaticEquipmentCode = /^EQ-[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/i;
 
 function numberEquipment(data: Database): Database {
-  let equipment = data.equipment;
-  if (equipment.some((item) => !item.number)) {
-    const next = equipmentNumberAllocator(data);
-    equipment = equipment.map((item) => {
-      if (item.number) return item;
-      if (item.assetCode && !automaticEquipmentCode.test(item.assetCode)) return { ...item, number: next().number };
-      const { number, assetCode } = next();
-      return { ...item, number, assetCode, serial: !item.serial || item.serial === item.assetCode ? assetCode : item.serial };
-    });
+  const next = equipmentNumberAllocator(data);
+  // Dados da numeração global antiga: renumera cada academia a partir de 1, mantendo a ordem anterior.
+  const renumbered = new Map<string, number>();
+  if (!data.settings.equipmentSequences) {
+    const counters = new Map<string, number>();
+    data.equipment.map((item, index) => ({ item, index }))
+      .toSorted((a, b) => (a.item.number ?? Number.MAX_SAFE_INTEGER) - (b.item.number ?? Number.MAX_SAFE_INTEGER) || a.index - b.index)
+      .forEach(({ item }) => {
+        const number = (counters.get(item.clientId) ?? 0) + 1;
+        counters.set(item.clientId, number);
+        renumbered.set(item.id, number);
+      });
   }
-  const equipmentSequence = equipment.reduce((highest, item) => Math.max(highest, item.number ?? 0), data.settings.equipmentSequence);
-  return equipment === data.equipment && equipmentSequence === data.settings.equipmentSequence
-    ? data : { ...data, equipment, settings: { ...data.settings, equipmentSequence } };
+  let changed = !data.settings.equipmentSequences;
+  const equipment = data.equipment.map((item) => {
+    let unit = item;
+    if (!unit.assetCode || automaticEquipmentCode.test(unit.assetCode)) {
+      const assetCode = next.code();
+      unit = { ...unit, assetCode, serial: !unit.serial || unit.serial === item.assetCode ? assetCode : unit.serial };
+    }
+    const number = renumbered.get(unit.id) ?? unit.number ?? next.number(unit.clientId);
+    if (number !== unit.number) unit = { ...unit, number };
+    if (unit !== item) changed = true;
+    return unit;
+  });
+  const equipmentSequences = { ...data.settings.equipmentSequences };
+  for (const item of equipment)
+    if ((equipmentSequences[item.clientId] ?? 0) < item.number!) { equipmentSequences[item.clientId] = item.number!; changed = true; }
+  const equipmentSequence = equipment.reduce((highest, item) =>
+    Math.max(highest, Number(equipmentCodePattern.exec(item.assetCode ?? "")?.[1] ?? 0)), data.settings.equipmentSequence);
+  if (equipmentSequence !== data.settings.equipmentSequence) changed = true;
+  return changed ? { ...data, equipment, settings: { ...data.settings, equipmentSequence, equipmentSequences } } : data;
 }
 
 export function assemblyUnits(data: Database, quote: Quote): Equipment[] {
@@ -1362,15 +1398,15 @@ export function assemblyUnits(data: Database, quote: Quote): Equipment[] {
   return quote.equipmentModels.filter((selection) => selection.purpose === "Montagem").flatMap((selection) => {
     const { quantity, purpose: _purpose, ...model } = selection;
     return Array.from({ length: quantity }, () => {
-      const { number, assetCode } = next();
+      const clientId = quoteAssemblyClientId(quote);
+      const { number, assetCode } = next(clientId);
       return {
-        id: makeId(), number, assetCode, serial: assetCode, clientId: quoteAssemblyClientId(quote), name: model.name,
+        id: makeId(), number, assetCode, serial: assetCode, clientId, name: model.name,
         category: model.category, warranty: "", notes: `Vinculado pela aprovação do ${quote.code}.`, model,
       };
     });
   });
 }
-
 export function emptyDatabase(
   company: string,
   technician: string,
@@ -1522,9 +1558,9 @@ function validateDatabaseDocument(input: unknown, scope: "company" | "mobile"): 
   const assetCodes = data.equipment.flatMap((item) => item.assetCode ? [item.assetCode.toUpperCase()] : []);
   if (new Set(assetCodes).size !== assetCodes.length)
     throw new Error("Código de equipamento duplicado entre os clientes.");
-  const numbers = data.equipment.flatMap((item) => item.number ? [item.number] : []);
+  const numbers = data.equipment.flatMap((item) => item.number ? [`${item.clientId}:${item.number}`] : []);
   if (new Set(numbers).size !== numbers.length)
-    throw new Error("Numeração de equipamento duplicada.");
+    throw new Error("Numeração de equipamento duplicada na academia.");
   data.questionnaires.forEach((template) => validateQuestionDefinitions(template.questions));
   if (new Set(data.orderTypeQuestionnaires.map((item) => item.type)).size !== data.orderTypeQuestionnaires.length)
     throw new Error("Tipo de tarefa com configuracao duplicada.");

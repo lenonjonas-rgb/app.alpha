@@ -14,6 +14,13 @@ const ownEquipment = payload.equipment.find((item) => item.clientId === gym.id)!
 const foreignEquipment = payload.equipment.find((item) => item.clientId === otherGym.id)!;
 const ownOrder = payload.orders.find((order) => order.equipmentId === ownEquipment.id)!;
 ownOrder.notes = "Observação interna sigilosa";
+ownOrder.status = "Finalizada";
+ownOrder.history = [...ownOrder.history, { id: "fim", at: "2026-01-05T15:00:00.000Z", description: "Status: Em atendimento -> Finalizada" }];
+const pixel = "data:image/png;base64,iVBORw0KGgo=";
+ownOrder.details = { ...getOrderDetails(ownOrder), report: "Troca da correia e lubrificação.", attachments: [
+  { id: "foto", name: "antes.png", mime: "image/png", size: 8, data: pixel, at: "2026-01-05T14:00:00.000Z" },
+  { id: "pdf", name: "nota.pdf", mime: "application/pdf", size: 8, data: "data:application/pdf;base64,JVBERg==", at: "2026-01-05T14:00:00.000Z" },
+] };
 const archivedOrder = { ...structuredClone(ownOrder), id: "os-arquivada", code: "OS-ARQ-1",
   details: { ...getOrderDetails(ownOrder), archived: true } };
 payload.orders.push(archivedOrder);
@@ -39,7 +46,8 @@ beforeAll(async () => {
     grant execute on function auth.uid() to anon,authenticated;
   `);
   for (const file of ["20261008010000_tenant_auth_and_company_data.sql", "20261009010000_android_technicians.sql",
-    "20261009030000_user_levels.sql", "20261228010000_client_portal.sql", "20261229010000_equipment_number_public.sql"])
+    "20261009030000_user_levels.sql", "20261228010000_client_portal.sql", "20261229010000_equipment_number_public.sql",
+    "20261230010000_service_request_numbers.sql"])
     await db.exec(await readFile(new URL(`../../supabase/migrations/${file}`, import.meta.url), "utf8"));
   await db.query("insert into auth.users values ($1,'owner@example.test')", [owner]);
   await db.query("insert into public.companies (id,name,created_by) values ($1,'Alpha Tec',$2)", [company, owner]);
@@ -93,6 +101,14 @@ describe("portal da academia e QR dos equipamentos", () => {
     expect(JSON.stringify(page)).not.toContain("sigilosa");
     expect(JSON.stringify(page)).not.toContain("price");
     expect(await call("select public.public_equipment($1,'nao-existe') as data", [company])).toBeNull();
+    const history = page.history as { id: string; code: string }[];
+    expect(history.find((item) => item.code === ownOrder.code)?.id).toBe(ownOrder.id);
+    const order = await call<{ code: string; report: string; images: { id: string; data: string }[] }>(
+      "select public.public_equipment_order($1,$2,$3) as data", [company, ownEquipment.id, ownOrder.id]);
+    expect(order).toMatchObject({ code: ownOrder.code, report: "Troca da correia e lubrificação.", images: [{ id: "foto", data: pixel }] });
+    expect(JSON.stringify(order)).not.toContain("sigilosa");
+    expect(JSON.stringify(order)).not.toContain("pdf");
+    expect(await call("select public.public_equipment_order($1,$2,$3) as data", [company, foreignEquipment.id, ownOrder.id])).toBeNull();
     await expect(db.query("select public.open_service_request($1,$2,'Esteira parada')", [company, ownEquipment.id])).rejects.toThrow();
   });
 
@@ -105,21 +121,25 @@ describe("portal da academia e QR dos equipamentos", () => {
     await expect(db.query("select public.open_service_request($1,$2,'ok')", [company, ownEquipment.id])).rejects.toThrow("5 a 2000");
     const opened = await call<{ id: string; status: string; requesterName: string }>(
       "select public.open_service_request($1,$2,'Esteira parando sozinha') as data", [company, ownEquipment.id]);
-    expect(opened).toMatchObject({ status: "Aberto", requesterName: "Academia" });
+    expect(opened).toMatchObject({ status: "Aberto", requesterName: "Academia", number: 1, finishedAt: null });
+    const second = await call<{ number: number }>("select public.open_service_request($1,$2,'Bicicleta com ruído') as data", [company, ownEquipment.id]);
+    expect(second.number).toBe(2);
     const page = await call<{ canOpenRequest: boolean; requests: { id: string }[] }>(
       "select public.public_equipment($1,$2) as data", [company, ownEquipment.id]);
     expect(page.canOpenRequest).toBe(true);
-    expect(page.requests.map((item) => item.id)).toEqual([opened.id]);
+    expect(page.requests.map((item) => item.id)).toEqual([expect.any(String), opened.id]);
 
     await as(owner);
-    expect(await call<{ id: string }[]>("select public.list_service_requests() as data")).toHaveLength(1);
+    expect(await call<{ id: string }[]>("select public.list_service_requests() as data")).toHaveLength(2);
     await expect(db.query("select public.update_service_request($1,'OS gerada','nao-existe','')", [opened.id])).rejects.toThrow("OS não encontrada");
     await expect(db.query("select public.update_service_request($1,'Em análise',$2,'')", [opened.id, ownOrder.id])).rejects.toThrow("somente");
     await db.query("select public.update_service_request($1,'OS gerada',$2,'Técnico agendado')", [opened.id, ownOrder.id]);
 
     await as(gymUser);
-    const portal = await call<{ requests: { status: string; orderCode: string; response: string }[] }>("select public.client_portal_data() as data");
-    expect(portal.requests[0]).toMatchObject({ status: "OS gerada", orderCode: ownOrder.code, response: "Técnico agendado" });
+    const portal = await call<{ requests: { id: string; status: string; orderCode: string; response: string; finishedAt: string | null }[] }>("select public.client_portal_data() as data");
+    expect(portal.requests.find((item) => item.id === opened.id)).toMatchObject({ status: "OS gerada", orderCode: ownOrder.code,
+      response: "Técnico agendado", finishedAt: "2026-01-05T15:00:00+00:00" });
+    expect(portal.requests.find((item) => item.id !== opened.id)?.finishedAt).toBeNull();
     await expect(db.query("select public.update_service_request($1,'Recusado',null,'')", [opened.id])).rejects.toThrow("restrito");
   });
 });

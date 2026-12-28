@@ -41,7 +41,7 @@ export function selectEquipmentModel(data: Database, modelId: string): Equipment
   };
 }
 
-export { equipmentNumberAllocator, formatEquipmentNumber } from "./domain";
+export { equipmentNumberAllocator, formatClientEquipmentNumber, formatEquipmentNumber } from "./domain";
 
 export function proposalSearchKey(value: string) {
   return value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -97,7 +97,7 @@ export function linkClientEquipment(data: Database, clientId: string, input: { m
   const equipment = links.flatMap((link) => {
     const { quantity: _quantity, purpose: _purpose, ...model } = selectEquipmentModel(data, link.modelId);
     return Array.from({ length: link.quantity }, () => {
-      const { number, assetCode } = next();
+      const { number, assetCode } = next(clientId);
       return {
         id: makeId(), number, assetCode, serial: assetCode, clientId,
         name: model.name, category: model.category, warranty: "", notes: "", model: { ...model },

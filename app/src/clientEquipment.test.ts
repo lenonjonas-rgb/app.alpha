@@ -48,51 +48,63 @@ describe("linhas e equipamentos dos clientes", () => {
     expect(more.equipment.filter((item) => item.model?.modelId === "e8")).toHaveLength(3);
     expect(more.equipment.filter((item) => item.model?.modelId === "bike")).toHaveLength(3);
   });
-  it("numera em sequência permanente e nunca reaproveita o número após desvincular", () => {
+  it("numera por academia a partir de 1 e nunca reaproveita o número após desvincular", () => {
     const data = fixture();
-    const clientId = data.clients[0].id;
-    const start = data.settings.equipmentSequence;
-    expect(data.equipment.every((item) => item.number && item.number <= start)).toBe(true);
-    const linked = linkClientEquipment(data, clientId, [{ modelId: "e8", quantity: 2 }]);
-    const created = linked.equipment.slice(-2);
-    expect(created.map((item) => item.number)).toEqual([start + 1, start + 2]);
-    expect(created.map((item) => item.assetCode)).toEqual([formatEquipmentNumber(start + 1), formatEquipmentNumber(start + 2)]);
-    const unlinked = unlinkClientEquipment(linked, clientId, created[1].id);
-    const relinked = linkClientEquipment(unlinked, clientId, [{ modelId: "e8", quantity: 1 }]);
-    expect(relinked.equipment.at(-1)?.number).toBe(start + 3);
-    expect(relinked.equipment.find((item) => item.id === created[1].id)).toMatchObject({ number: start + 2, unlinked: true });
+    const [clientA, clientB] = [data.clients[0].id, data.clients[1].id];
+    const startA = data.equipment.filter((item) => item.clientId === clientA).length;
+    const startB = data.equipment.filter((item) => item.clientId === clientB).length;
+    const startCode = data.settings.equipmentSequence;
+    const linked = linkClientEquipment(linkClientEquipment(data, clientA, [{ modelId: "e8", quantity: 2 }]), clientB, [{ modelId: "e8", quantity: 2 }]);
+    const [a1, a2, b1, b2] = linked.equipment.slice(-4);
+    expect([a1, a2].map((item) => item.number)).toEqual([startA + 1, startA + 2]);
+    expect([b1, b2].map((item) => item.number)).toEqual([startB + 1, startB + 2]);
+    expect([a1, a2, b1, b2].map((item) => item.assetCode)).toEqual([1, 2, 3, 4].map((n) => formatEquipmentNumber(startCode + n)));
+    const unlinked = unlinkClientEquipment(linked, clientA, a2.id);
+    const relinked = linkClientEquipment(unlinked, clientA, [{ modelId: "e8", quantity: 1 }]);
+    expect(relinked.equipment.at(-1)).toMatchObject({ number: startA + 3, assetCode: formatEquipmentNumber(startCode + 5) });
+    expect(relinked.equipment.find((item) => item.id === a2.id)).toMatchObject({ number: startA + 2, unlinked: true });
     const removed = validateDatabase({ ...relinked, equipment: relinked.equipment.filter((item) => item.id !== relinked.equipment.at(-1)?.id) });
-    expect(linkClientEquipment(removed, clientId, [{ modelId: "e8", quantity: 1 }]).equipment.at(-1)?.number).toBe(start + 4);
-    expect(() => validateDatabase({ ...relinked, equipment: relinked.equipment.map((item) => item.id === created[0].id ? { ...item, number: start + 2 } : item) }))
-      .toThrow("Numeração de equipamento duplicada");
+    expect(linkClientEquipment(removed, clientA, [{ modelId: "e8", quantity: 1 }]).equipment.at(-1)?.number).toBe(startA + 4);
+    expect(() => validateDatabase({ ...relinked, equipment: relinked.equipment.map((item) => item.id === a1.id ? { ...item, number: startA + 2 } : item) }))
+      .toThrow("Numeração de equipamento duplicada na academia");
   });
-  it("numera equipamentos antigos ao carregar e converte apenas códigos automáticos", () => {
+  it("renumera por academia os dados da numeração global e converte apenas códigos automáticos", () => {
     const data = fixture();
     const uuid = "EQ-00000000-0000-4000-8000-000000000001";
     const raw = JSON.parse(JSON.stringify(data));
     raw.settings.equipmentSequence = 0;
+    delete raw.settings.equipmentSequences;
     raw.equipment.forEach((item: Record<string, unknown>) => delete item.number);
     raw.equipment[0].assetCode = uuid; raw.equipment[0].serial = uuid;
     raw.equipment[1].assetCode = "PATRIMONIO-7"; raw.equipment[1].serial = "SN-7";
     delete raw.equipment[2].assetCode;
     const loaded = validateDatabase(raw);
-    expect(loaded.equipment.map((item) => item.number)).toEqual([1, 2, 3]);
+    const expected = new Map<string, number>();
+    expect(loaded.equipment.map((item) => item.number)).toEqual(loaded.equipment.map((item) => {
+      expected.set(item.clientId, (expected.get(item.clientId) ?? 0) + 1);
+      return expected.get(item.clientId);
+    }));
     expect(loaded.equipment[0]).toMatchObject({ assetCode: "EQ-00001", serial: "EQ-00001" });
     expect(loaded.equipment[1]).toMatchObject({ assetCode: "PATRIMONIO-7", serial: "SN-7" });
-    expect(loaded.equipment[2].assetCode).toBe("EQ-00003");
-    expect(loaded.settings.equipmentSequence).toBe(3);
+    expect(loaded.equipment[2].assetCode).toBe("EQ-00002");
+    expect(loaded.settings.equipmentSequence).toBe(2);
+    expect(loaded.settings.equipmentSequences).toEqual(Object.fromEntries(expected));
     expect(validateDatabase(JSON.parse(JSON.stringify(loaded)))).toEqual(loaded);
+
+    const global = JSON.parse(JSON.stringify(loaded));
+    delete global.settings.equipmentSequences;
+    global.equipment.forEach((item: { number: number }, index: number) => { item.number = 10 + index; });
+    expect(validateDatabase(global).equipment.map((item) => item.number)).toEqual(loaded.equipment.map((item) => item.number));
   });
-  it("a etiqueta mostra a numeração permanente mesmo quando há código manual", async () => {
+  it("a etiqueta mostra o número da academia e o código permanente em letra menor", async () => {
     const unit = { ...fixture().equipment[0], number: 7, assetCode: "PATRIMONIO-7", serial: "SN-7" };
     const html = await equipmentLabelsHtml([unit], { origin: "https://example.test", companyId: "10000000-0000-4000-8000-000000000001",
       company: "Alpha Tec", client: "Academia", phone: "11987654321" });
-    expect(html).toContain('<span class="number">EQ-00007</span>');
+    expect(html).toContain('<span class="number">Nº 07</span>');
     expect(html).toContain('<small class="extra">PATRIMONIO-7</small>');
     expect(html).toContain("Um equipamento cuidado por");
     expect(html).toContain("(11) 98765-4321");
-  });
-  it("impede códigos repetidos entre clientes inclusive ao importar dados", () => {
+  });  it("impede códigos repetidos entre clientes inclusive ao importar dados", () => {
     const data = fixture();
     data.equipment[0].assetCode = "EQ-UNICO";
     data.equipment[1].assetCode = "eq-unico";

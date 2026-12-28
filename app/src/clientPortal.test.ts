@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { demoDatabase } from "./domain";
 import { equipmentLabelsHtml } from "./equipmentLabels";
-import { addServiceRequestOrder } from "./serviceRequests";
+import { addServiceRequestOrder, averageServiceTime, formatDuration, formatServiceRequestNumber, serviceRequestDuration, serviceRequestStatusLabel } from "./serviceRequests";
 import type { ServiceRequest } from "./serviceRequests";
 import { enforceBrowserSessionLimit } from "./sessionLimit";
 import { browserSessionExpired, browserSessionExpiresAt, equipmentPageTarget, equipmentPageUrl } from "./userAccess";
@@ -78,15 +78,33 @@ describe("Chamados das academias", () => {
     const data = demoDatabase();
     const equipment = data.equipment.find((item) => item.clientId)!;
     const request: ServiceRequest = {
-      id: "6b0f9c1e-1111-4222-8333-444455556666", clientId: equipment.clientId, equipmentId: equipment.id,
+      id: "6b0f9c1e-1111-4222-8333-444455556666", number: 12, clientId: equipment.clientId, equipmentId: equipment.id,
       equipmentName: equipment.name, description: "Esteira desligando sozinha.", requesterName: "Recepção",
-      status: "Aberto", orderId: null, response: "", createdAt: "2026-01-01T10:00:00Z", updatedAt: "2026-01-01T10:00:00Z",
+      status: "Aberto", orderId: null, response: "", createdAt: "2026-01-01T10:00:00Z", updatedAt: "2026-01-01T10:00:00Z", finishedAt: null,
     };
     const once = addServiceRequestOrder(data, request);
     const order = once.orders.find((item) => item.id === request.id)!;
     expect(order).toMatchObject({ clientId: equipment.clientId, equipmentId: equipment.id, type: "Corretiva", status: "Aberta" });
+    expect(order.title).toContain("CH-0012");
     expect(order.notes).toContain("Esteira desligando sozinha.");
     expect(addServiceRequestOrder(once, request)).toBe(once);
     expect(() => addServiceRequestOrder(data, { ...request, clientId: "removido" })).toThrow("academia");
+  });
+  it("calcula o TMA só com os chamados finalizados", () => {
+    const base = { createdAt: "2026-01-01T10:00:00Z", status: "OS gerada" as const };
+    const requests = [
+      { ...base, finishedAt: "2026-01-01T12:00:00Z" },
+      { ...base, finishedAt: "2026-01-02T14:30:00Z" },
+      { ...base, finishedAt: null },
+    ];
+    expect(serviceRequestDuration(requests[0])).toBe(2 * 3600000);
+    expect(averageServiceTime(requests)).toEqual({ average: (2 + 28.5) / 2 * 3600000, count: 2 });
+    expect(formatDuration(15.25 * 3600000)).toBe("15 h 15 min");
+    expect(formatDuration(28.5 * 3600000)).toBe("1 d 4 h");
+    expect(formatDuration(25 * 60000)).toBe("25 min");
+    expect(averageServiceTime([requests[2]])).toBeNull();
+    expect(serviceRequestStatusLabel(requests[0])).toBe("Finalizado");
+    expect(serviceRequestStatusLabel(requests[2])).toBe("OS gerada");
+    expect(formatServiceRequestNumber({ number: 7 })).toBe("CH-0007");
   });
 });

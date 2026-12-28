@@ -4,8 +4,9 @@ import "./TechnicianApp.css";
 import { displayDate, equipmentDisplayCode, equipmentExtraCode } from "./domain";
 import { PortalLogin } from "./PortalLogin";
 import { signOutPortal, usePortalSession } from "./portalSession";
-import { clientPortalSchema, displayDateTime, serviceRequestSchema } from "./serviceRequests";
+import { clientPortalSchema, serviceRequestSchema } from "./serviceRequests";
 import type { ClientPortalData } from "./serviceRequests";
+import { ServiceRequestList } from "./ServiceRequestList";
 import { supabase } from "./supabase";
 import { equipmentPageUrl } from "./userAccess";
 import { errorMessage } from "./useDatabase";
@@ -19,6 +20,7 @@ export default function ClientPortal() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [requestId, setRequestId] = useState<string | null>(null);
   const userId = session?.user.id ?? null;
 
   const load = useCallback(async () => {
@@ -90,14 +92,8 @@ export default function ClientPortal() {
     <section className="tech-panel" aria-label="Chamados">
       <h2>Chamados</h2>
       {!data.requests.length && <p>Nenhum chamado aberto.</p>}
-      <div className="tech-list">{data.requests.map((request) => <article key={request.id} className="tech-request">
-        <span className="tech-status">{request.status}</span>
-        <strong>{request.equipmentName}</strong>
-        <p>{request.description}</p>
-        <small>Aberto em {displayDateTime(request.createdAt)} por {request.requesterName}
-          {request.orderCode ? ` · ${request.orderCode} (${request.orderSituation ?? ""})` : ""}</small>
-        {request.response && <small><strong>Resposta:</strong> {request.response}</small>}
-      </article>)}</div>
+      {data.requests.length > 0 && <ServiceRequestList requests={data.requests} title="" showEquipment openId={requestId}
+        onToggle={(id) => setRequestId(requestId === id ? null : id)} />}
     </section>
 
     <section className="tech-panel" aria-label="Equipamentos">

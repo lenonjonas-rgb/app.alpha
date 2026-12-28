@@ -4,8 +4,9 @@ import "./TechnicianApp.css";
 import { displayDate, equipmentDisplayCode, equipmentExtraCode } from "./domain";
 import { PortalLogin } from "./PortalLogin";
 import { signOutPortal, usePortalSession } from "./portalSession";
-import { displayDateTime, publicEquipmentSchema, serviceRequestSchema } from "./serviceRequests";
-import type { PublicEquipment } from "./serviceRequests";
+import { publicEquipmentSchema, publicOrderSchema, serviceRequestSchema } from "./serviceRequests";
+import type { PublicEquipment, PublicOrder } from "./serviceRequests";
+import { ServiceRequestList } from "./ServiceRequestList";
 import { supabase } from "./supabase";
 import { errorMessage } from "./useDatabase";
 
@@ -19,6 +20,23 @@ export default function EquipmentPage({ companyId, equipmentId }: { companyId: s
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const userId = session?.user.id ?? null;
+  const [requestId, setRequestId] = useState<string | null>(null);
+  const [orderId, setOrderId] = useState<string | null>(null);
+  const [orders, setOrders] = useState<Record<string, PublicOrder | string>>({});
+
+  async function toggleOrder(id: string) {
+    if (orderId === id) { setOrderId(null); return; }
+    setOrderId(id);
+    if (orders[id] && typeof orders[id] !== "string") return;
+    try {
+      if (!supabase) throw new Error("Configuração Supabase ausente.");
+      const result = await supabase.rpc("public_equipment_order", { p_company: companyId, p_equipment: equipmentId, p_order: id });
+      if (result.error) throw result.error;
+      if (result.data === null) throw new Error("OS não encontrada.");
+      const order = publicOrderSchema.parse(result.data);
+      setOrders((current) => ({ ...current, [id]: order }));
+    } catch (cause) { setOrders((current) => ({ ...current, [id]: errorMessage(cause) })); }
+  }
 
   const load = useCallback(async () => {
     if (!supabase) { setLoadError("Configuração Supabase ausente."); return; }
@@ -95,27 +113,33 @@ export default function EquipmentPage({ companyId, equipmentId }: { companyId: s
           <a href="?cliente=1">Meus equipamentos</a>
           <button className="secondary" onClick={() => void signOutPortal()}>Sair</button>
         </div>)}
-      {page.requests.length > 0 && <>
-        <h3>Chamados deste equipamento</h3>
-        <div className="tech-list">{page.requests.map((request) => <article key={request.id} className="tech-request">
-          <span className="tech-status">{request.status}</span>
-          <p>{request.description}</p>
-          <small>Aberto em {displayDateTime(request.createdAt)} por {request.requesterName}
-            {request.orderCode ? ` · ${request.orderCode} (${request.orderSituation ?? ""})` : ""}</small>
-          {request.response && <small><strong>Resposta:</strong> {request.response}</small>}
-        </article>)}</div>
-      </>}
+      {page.requests.length > 0 && <ServiceRequestList requests={page.requests} openId={requestId} onToggle={(id) => setRequestId(requestId === id ? null : id)} />}
     </section>
 
     <section className="tech-panel" aria-label="Histórico de manutenção">
       <h2>Histórico de manutenção</h2>
       {!page.history.length && <p>Nenhuma manutenção registrada para este equipamento.</p>}
-      <div className="tech-list">{page.history.map((item, index) => <article key={`${item.code}-${index}`} className="tech-request">
-        <strong>{item.date ? displayDate(item.date) : "Sem data"} · {item.type || "Atendimento"}</strong>
-        <small>{[item.code, item.situation, item.technician && `Técnico: ${item.technician}`].filter(Boolean).join(" · ")}</small>
-      </article>)}</div>
-    </section>
-  </main>;
+      <div className="tech-list">{page.history.map((item, index) => {
+        const order = item.id ? orders[item.id] : undefined;
+        return <article key={`${item.id ?? item.code}-${index}`} className="tech-request">
+          {item.id
+            ? <button type="button" className="link-button" aria-expanded={orderId === item.id} onClick={() => void toggleOrder(item.id!)}>{item.code || "OS"}</button>
+            : <strong>{item.code || "OS"}</strong>}
+          <small>{[item.date ? displayDate(item.date) : "Sem data", item.type, item.situation].filter(Boolean).join(" · ")}</small>
+          {item.id && orderId === item.id && <div className="tech-detail">
+            {!order && <p role="status">Carregando relatório…</p>}
+            {typeof order === "string" && <p role="alert" className="tech-error">{order}</p>}
+            {order && typeof order !== "string" && <>
+              {order.technician && <p><strong>Técnico:</strong> {order.technician}</p>}
+              <p><strong>Relatório do atendimento:</strong></p>
+              <p className="tech-report">{order.report.trim() || "Nenhum relatório registrado."}</p>
+              {order.images.length > 0 && <div className="tech-images">{order.images.map((image) =>
+                <a key={image.id} href={image.data} target="_blank" rel="noreferrer"><img src={image.data} alt={image.name} /></a>)}</div>}
+            </>}
+          </div>}
+        </article>;
+      })}</div>
+    </section>  </main>;
 }
 
 function Logo() {
