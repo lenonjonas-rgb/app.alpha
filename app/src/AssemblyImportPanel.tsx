@@ -33,7 +33,7 @@ export function AssemblyImportPanel(props: Props) {
   </section>;
 }
 
-function TableMapping({ source, onApply, disabled, mode }: { source: Source; onApply: (rows: ProposalRow[]) => void; disabled: boolean; mode: ImportMode }) {
+export function TableMapping({ source, onApply, disabled, mode }: { source: Source; onApply: (rows: ProposalRow[]) => void; disabled: boolean; mode: ImportMode }) {
   const initial = tableDefaults(source.cells);
   const [mapping, setMapping] = useState(initial.mapping);
   const [start, setStart] = useState(initial.start);

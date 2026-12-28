@@ -3,6 +3,7 @@ import { Modal } from "./components";
 import { displayDate, equipmentDisplayCode, equipmentExtraCode, getOrderDetails } from "./domain";
 import type { Client, Database } from "./domain";
 import { clientEquipmentHistory, linkClientEquipment, unlinkClientEquipment } from "./equipmentCatalogData";
+import { EquipmentFileLink } from "./EquipmentFileLink";
 import { printEquipmentLabels } from "./equipmentLabels";
 import { questionAnswerText } from "./questionnaireAnswers";
 import { errorMessage } from "./useDatabase";
@@ -20,6 +21,7 @@ export function ClientEquipment({ client, data, commit, companyId, onClose, onEd
   onOpenOrder: (orderId: string) => void;
 }) {
   const [linking, setLinking] = useState(false);
+  const [linkMode, setLinkMode] = useState<"catalog" | "file">("catalog");
   const [brandId, setBrandId] = useState("");
   const [line, setLine] = useState("");
   const [quantities, setQuantities] = useState<Record<string, number>>({});
@@ -79,7 +81,20 @@ export function ClientEquipment({ client, data, commit, companyId, onClose, onEd
         {error && <p role="alert" className="error-message">{error}</p>}
         {notice && <p role="status">{notice}</p>}
       </div>}
-      {linking && <form className="equipment-link-form" onSubmit={async (event) => {
+      {linking && <div className="row-actions" role="group" aria-label="Forma de vincular">
+        <button type="button" className={`button ${linkMode === "catalog" ? "primary" : "secondary"}`} aria-pressed={linkMode === "catalog"}
+          disabled={saving} onClick={() => setLinkMode("catalog")}>Escolher no catálogo</button>
+        <button type="button" className={`button ${linkMode === "file" ? "primary" : "secondary"}`} aria-pressed={linkMode === "file"}
+          disabled={saving} onClick={() => setLinkMode("file")}>Importar de arquivo (PDF)</button>
+      </div>}
+      {linking && linkMode === "file" && <EquipmentFileLink data={data} saving={saving} onCancel={() => setLinking(false)}
+        onLink={async (links) => {
+          const saved = await save((current) => linkClientEquipment(current, client.id, links),
+            `${links.reduce((sum, item) => sum + item.quantity, 0)} equipamento(s) vinculado(s), cada um com um código único.`);
+          if (saved) setLinking(false);
+          return saved;
+        }} />}
+      {linking && linkMode === "catalog" && <form className="equipment-link-form" onSubmit={async (event) => {
         event.preventDefault();
         if (saving) return;
         const selections = Object.entries(quantities).map(([modelId, quantity]) => ({ modelId, quantity }));

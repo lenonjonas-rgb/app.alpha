@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { demoDatabase, getOrderDetails, validateDatabase } from "./domain";
-import { clientEquipmentHistory, formatEquipmentNumber, linkClientEquipment, saveEquipmentBrand, saveEquipmentModel, selectEquipmentModel, unlinkClientEquipment } from "./equipmentCatalogData";
+import { clientEquipmentHistory, formatEquipmentNumber, linkClientEquipment, matchProposalModels, proposalLinks, saveEquipmentBrand, saveEquipmentModel, selectEquipmentModel, unlinkClientEquipment } from "./equipmentCatalogData";
 import { equipmentLabelsHtml } from "./equipmentLabels";
 import { clientMaintenanceEquipment } from "./maintenanceContracts";
 import { orderEquipmentQuestionnaires } from "./questionnaires";
@@ -39,6 +39,25 @@ describe("linhas e equipamentos dos clientes", () => {
     expect(both.equipmentBrands).toEqual(data.equipmentBrands);
     expect(data.equipment).toHaveLength(3);
     expect(validateDatabase(JSON.parse(JSON.stringify(both))).equipment).toEqual(both.equipment);
+  });
+  it("associa as linhas do arquivo ao catálogo pelo código (ou pela descrição) e soma as quantidades sem valores", () => {
+    let data = fixture();
+    data = saveEquipmentModel(data, { ...data.equipmentModels[0], code: "zx-900" });
+    data = saveEquipmentModel(data, { ...data.equipmentModels[0], id: "bike", name: "Bicicleta Vertical", code: "BK-1" });
+    data = saveEquipmentModel(data, { ...data.equipmentModels[0], id: "bike-old", name: "Bicicleta antiga", code: "BK-OLD", line: "Antiga", archived: true });
+    expect(matchProposalModels(data, { code: "bk-old", description: "Bicicleta antiga" })).toEqual([]);
+    expect(matchProposalModels(data, { code: " ZX-900 ", description: "outro texto" }).map((model) => model.id)).toEqual(["e8"]);
+    expect(matchProposalModels(data, { code: "BK-1", description: "" }).map((model) => model.id)).toEqual(["bike"]);
+    expect(matchProposalModels(data, { code: "SEM-CODIGO", description: "bicicleta  VERTICAL" }).map((model) => model.id)).toEqual(["bike"]);
+    expect(matchProposalModels(data, { code: "SEM-CODIGO", description: "Remo" })).toEqual([]);
+    const links = proposalLinks([
+      { code: "ZX-900", modelId: "e8", quantity: "2" }, { code: "BK-1", modelId: "bike", quantity: "1" }, { code: "ZX-900", modelId: "e8", quantity: "3" },
+    ]);
+    expect(links).toEqual([{ modelId: "e8", quantity: 5 }, { modelId: "bike", quantity: 1 }]);
+    const linked = linkClientEquipment(data, data.clients[0].id, links);
+    expect(linked.equipment.filter((item) => item.clientId === data.clients[0].id && item.model?.modelId === "e8")).toHaveLength(5);
+    expect(() => proposalLinks([{ code: "X1", modelId: "", quantity: "1" }])).toThrow("Escolha o equipamento do catálogo para X1");
+    expect(() => proposalLinks([{ code: "X1", modelId: "e8", quantity: "1,5" }])).toThrow("quantidade inteira");
   });
   it("permite vários modelos na mesma operação e novos vínculos posteriores do mesmo modelo", () => {
     let data = fixture();

@@ -107,6 +107,31 @@ export function linkClientEquipment(data: Database, clientId: string, input: { m
   return validateDatabase({ ...data, equipment: [...data.equipment, ...equipment] });
 }
 
+/** Active catalog models a proposal line refers to: same code first, otherwise same description. */
+export function matchProposalModels(data: Database, row: { code: string; description: string }) {
+  const active = data.equipmentModels.filter((model) => !model.archived &&
+    data.equipmentBrands.some((brand) => brand.id === model.brandId && !brand.archived));
+  const code = row.code.normalize("NFKC").trim().toUpperCase();
+  const byCode = code ? active.filter((model) => model.code?.normalize("NFKC").trim().toUpperCase() === code) : [];
+  if (byCode.length) return byCode;
+  const name = proposalSearchKey(row.description);
+  return name ? active.filter((model) => proposalSearchKey(model.name) === name) : [];
+}
+
+/** Sums the quantities of the file lines that point to the same catalog model. */
+export function proposalLinks(rows: { modelId: string; quantity: string; code: string }[]) {
+  const totals = new Map<string, number>();
+  for (const [index, row] of rows.entries()) {
+    const label = row.code.trim() || `linha ${index + 1}`;
+    if (!row.modelId) throw new Error(`Escolha o equipamento do catálogo para ${label}.`);
+    if (!/^\d+$/.test(row.quantity.trim()) || Number(row.quantity) < 1)
+      throw new Error(`Informe uma quantidade inteira maior que zero para ${label}.`);
+    totals.set(row.modelId, (totals.get(row.modelId) ?? 0) + Number(row.quantity));
+  }
+  if (!totals.size) throw new Error("Nenhum equipamento para vincular.");
+  return [...totals].map(([modelId, quantity]) => ({ modelId, quantity }));
+}
+
 export function clientEquipmentHistory(data: Database, clientId: string, equipmentId: string) {
   if (!data.equipment.some((item) => item.id === equipmentId && item.clientId === clientId))
     throw new Error("Equipamento não vinculado a este cliente.");
