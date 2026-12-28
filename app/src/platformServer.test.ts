@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { demoDatabase, emptyDatabase } from "./domain";
+import { demoDatabase, emptyDatabase, validateDatabase } from "./domain";
 
 const platform = "00000000-0000-4000-8000-000000000021";
 const tenantOwner = "00000000-0000-4000-8000-000000000022";
@@ -199,5 +199,39 @@ describe("Painel da plataforma", () => {
     await db.query("select set_config('request.jwt.claim.sub','',false)");
     await db.query("update public.company_data set payload = jsonb_set(payload,'{orders}','[]') where company_id=$1", [tenant]);
     expect((await stored()).payload.orders).toEqual([]);
+  });
+
+  it("grava a numeração por academia igual à do painel, só em dados antigos e sem efeito ao repetir", async () => {
+    await db.exec("reset role");
+    const legacyCompany = "10000000-0000-4000-8000-000000000099";
+    const legacy = structuredClone(payload);
+    const [first, second] = legacy.clients;
+    legacy.equipment = [...legacy.equipment, ...Array.from({ length: 6 }, (_, index) => ({
+      ...legacy.equipment[0], id: `legado-${index}`, clientId: index % 2 ? second.id : first.id,
+      number: 300 - index * 10, assetCode: `EQ-${String(300 - index * 10).padStart(5, "0")}`,       ...(index === 0 ? { unlinked: true as const } : {}),
+          }))];
+    delete legacy.settings.equipmentSequences;
+    await db.query("insert into public.companies (id,name,created_by) values ($1,'Legado',$2)", [legacyCompany, platform]);
+    await db.query("insert into public.company_data(company_id,payload,revision) values ($1,$2,5)", [legacyCompany, JSON.stringify(legacy)]);
+    const migration = await readFile(new URL("../../supabase/migrations/20270106010000_persist_equipment_numbers.sql", import.meta.url), "utf8");
+    const untouched = (await db.query<{ revision: number }>("select revision from public.company_data where company_id=$1", [alpha])).rows[0];
+    await db.exec(migration);
+    const read = async () => (await db.query<{ payload: typeof legacy; revision: number }>(
+      "select payload,revision from public.company_data where company_id=$1", [legacyCompany])).rows[0];
+    const saved = await read();
+    const panel = validateDatabase(legacy);
+    expect(saved.payload.equipment.map((item) => [item.id, item.number, item.assetCode]))
+      .toEqual(panel.equipment.map((item) => [item.id, item.number, item.assetCode]));
+    expect(saved.payload.settings.equipmentSequences).toEqual(panel.settings.equipmentSequences);
+    const legacyNumbers = (clientId: string) => saved.payload.equipment
+      .filter((item) => item.id.startsWith("legado-") && item.clientId === clientId).map((item) => item.number!);
+    expect(legacyNumbers(second.id)).toEqual(legacyNumbers(second.id).toSorted((a, b) => b - a));
+    // A unidade desvinculada (legado-0, maior número antigo) fica com o último número da academia.
+    expect(legacyNumbers(first.id)[0]).toBe(saved.payload.settings.equipmentSequences![first.id]);
+    expect(Math.max(...saved.payload.equipment.map((item) => item.number!))).toBeLessThan(20);
+    expect(saved.revision).toBe(6);
+    expect((await db.query<{ revision: number }>("select revision from public.company_data where company_id=$1", [alpha])).rows[0]).toEqual(untouched);
+    await db.exec(migration);
+    expect((await read()).revision).toBe(6);
   });
 });

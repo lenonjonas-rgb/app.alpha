@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import "./TechnicianApp.css";
-import { displayDate, equipmentDisplayCode, equipmentExtraCode } from "./domain";
+import { displayDate, equipmentDisplayCode, equipmentExtraCode, formatClientEquipmentNumber } from "./domain";
 import { PortalLogin } from "./PortalLogin";
 import { signOutPortal, usePortalSession } from "./portalSession";
 import { clientPortalSchema, serviceRequestSchema } from "./serviceRequests";
@@ -105,9 +105,9 @@ export default function ClientPortal() {
     <section className="tech-panel" aria-label="Equipamentos">
       <h2>Equipamentos · {data.equipment.length}</h2>
       {!data.equipment.length && <p>Nenhum equipamento vinculado à academia.</p>}
-      <div className="tech-list">{data.equipment.map((item) => <article key={item.id} className="tech-request">
-        <strong>{item.name}</strong>
-        <small>{[equipmentDisplayCode(item), equipmentExtraCode(item), [item.brand, item.model].filter(Boolean).join(" "), item.category].filter(Boolean).join(" · ")}</small>
+      <div className="tech-list">{data.equipment.toSorted((a, b) => (a.number ?? Infinity) - (b.number ?? Infinity)).map((item) => <article key={item.id} className="tech-request">
+        <strong>{item.number ? `${formatClientEquipmentNumber(item.number)} · ${item.name}` : item.name}</strong>
+        <small>{[item.number ? "" : equipmentDisplayCode(item), equipmentExtraCode(item), [item.brand, item.model].filter(Boolean).join(" "), item.category].filter(Boolean).join(" · ")}</small>
         <small>Última manutenção: {item.lastService ? displayDate(item.lastService) : "nenhuma registrada"}</small>
         <div className="tech-actions">
           <button onClick={() => { setRequestFor(item.id); setNotice(""); setError(""); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Abrir chamado</button>
