@@ -20,6 +20,33 @@ export function navigationAllowed(item: { id: string; group: string }, modules: 
   return !module || modules.includes(module);
 }
 
+const registryWriters: ModuleId[] = ["registry", "operation", "finance"];
+/**
+ * Módulos que podem gravar cada parte dos dados da empresa. Mantenha igual a
+ * public.company_module_data_keys (migration 20270105010000_company_module_enforcement.sql):
+ * o servidor desfaz a gravação das partes cujos módulos não estão liberados.
+ */
+export const moduleDataWriters: Record<string, readonly ModuleId[]> = {
+  orders: ["operation"], quotes: ["operation"], salesOrders: ["operation"], maintenanceContracts: ["operation"],
+  expenses: ["operation", "finance"], outgoingInvoices: ["operation", "finance"],
+  serviceInvoices: ["operation", "finance"], contractCharges: ["operation", "finance"],
+  finance: ["finance"],
+  clients: registryWriters, equipment: registryWriters, equipmentBrands: registryWriters,
+  equipmentModels: registryWriters, supplierEquipment: registryWriters, products: registryWriters,
+  services: registryWriters, movements: registryWriters, inventory: registryWriters,
+  questionnaires: registryWriters, orderTypeQuestionnaires: registryWriters, maintenanceEquipmentTypes: registryWriters,
+};
+
+/** Primeira parte dos dados alterada sem módulo liberado, com o nome do módulo que falta. */
+export function blockedModuleChange(previous: Record<string, unknown>, next: Record<string, unknown>, modules: readonly string[]): string | null {
+  for (const [key, writers] of Object.entries(moduleDataWriters)) {
+    if (writers.some((module) => modules.includes(module))) continue;
+    if (JSON.stringify(previous[key]) !== JSON.stringify(next[key]))
+      return systemModules.find((module) => module.id === writers[0])?.label ?? writers[0];
+  }
+  return null;
+}
+
 export function moduleLabels(modules: readonly string[]): string {
   const labels = systemModules.filter((module) => modules.includes(module.id)).map((module) => module.label);
   return labels.length ? labels.join(", ") : "Nenhum módulo";

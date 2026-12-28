@@ -10,7 +10,7 @@ import {
 } from "./domain";
 import type { Database, Quote } from "./domain";
 import { assertCompanyAccess, loadCompanyModules } from "./platform";
-import { allModuleIds } from "./modules";
+import { allModuleIds, blockedModuleChange } from "./modules";
 import {
   cloudConfigurationError,
   cloudEnabled,
@@ -438,6 +438,9 @@ export function useDatabase() {
       throw new Error("Aguarde a sincronização do banco seguro antes de salvar.");
     if (syncBlocked.current)
       throw new Error("Sincronização pausada. Recarregue os dados antes de editar.");
+    const blockedModule = blockedModuleChange(previous, validated, modules);
+    if (blockedModule)
+      throw new Error(`Esta ação usa o módulo ${blockedModule}, que não está liberado no contrato da empresa.`);
 
     const approvedIds = new Set(previous.quotes.filter((quote) => quote.status === "Aprovado").map((quote) => quote.id));
     const newApprovals = validated.quotes.flatMap((quote) =>

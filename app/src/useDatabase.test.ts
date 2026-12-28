@@ -252,6 +252,17 @@ describe("sincronização da empresa", () => {
     expect(render().data?.quotes[0]).toMatchObject({ orderId: "", approval: officialApproval });
   });
 
+  it("recusa antes de enviar a alteração de um módulo não liberado e grava as demais", async () => {
+    access.loadCompanyModules.mockResolvedValueOnce(["registry", "finance"]);
+    await start();
+    server.rpc.mockResolvedValue({ data: 1, error: null });
+    expect(() => render().commit((data) => ({ ...data, orders: data.orders.map((order, index) => index ? order : { ...order, title: "Alterada" }) })))
+      .toThrow("módulo Operação, que não está liberado");
+    expect(server.rpc).not.toHaveBeenCalled();
+    await render().commit((data) => ({ ...data, settings: { ...data.settings, company: "Só cadastros" } }));
+    expect(server.rpc).toHaveBeenCalledOnce();
+  });
+
   it("não recarrega dados ou perde alterações quando SIGNED_IN se repete ao voltar à aba", async () => {
     await start();
     const pending = deferred<{ data: number; error: null }>();

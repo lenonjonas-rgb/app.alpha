@@ -244,7 +244,7 @@ function ContractFields({ contract, disabled, nameField, onRegistration }: {
       <label className="field platform-wide">Observações<textarea name="notes" rows={3} maxLength={2000} defaultValue={contract?.notes ?? ""} disabled={disabled} /></label>
     </div>
     <h2>Módulos liberados</h2>
-    <p className="muted">A empresa só vê no menu os módulos marcados. Configurações fica sempre disponível.</p>
+    <p className="muted">A empresa só vê no menu os módulos marcados, e o servidor recusa gravações dos módulos não liberados (chamados, app do técnico e portal da academia exigem Operação). Configurações fica sempre disponível.</p>
     <div className="platform-modules">
       {systemModules.map((module) => <label key={module.id} className="platform-module">
         <input type="checkbox" name="modules" value={module.id} disabled={disabled}

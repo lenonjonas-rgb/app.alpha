@@ -45,7 +45,7 @@ beforeAll(async () => {
     "20261009030000_user_levels.sql", "20261228010000_client_portal.sql", "20261229010000_equipment_number_public.sql",
     "20261230010000_service_request_numbers.sql", "20261231010000_public_service_requests.sql",
     "20270101010000_service_request_photos_public_report.sql", "20270102010000_notification_states.sql",
-    "20270103010000_platform_admin.sql", "20270104010000_company_modules.sql"])
+    "20270103010000_platform_admin.sql", "20270104010000_company_modules.sql", "20270105010000_company_module_enforcement.sql"])
     await db.exec(await readFile(new URL(`../../supabase/migrations/${file}`, import.meta.url), "utf8"));
   await db.query("insert into auth.users values ($1,'dono@example.test'),($2,'outro@example.test')", [platform, tenantOwner]);
   await db.query("insert into public.companies (id,name,created_by) values ($1,'Alpha Tec',$2)", [alpha, platform]);
@@ -159,5 +159,45 @@ describe("Painel da plataforma", () => {
     expect(await call<string[]>("select public.company_modules() as data")).toEqual(["operation", "registry"]);
     await as(null);
     await expect(db.query("select public.company_modules()")).rejects.toThrow("permission denied");
+  });
+
+  it("no servidor, mantém salvas as partes de módulos não liberados e bloqueia chamados, app do técnico e portal sem Operação", async () => {
+    type Stored = { payload: Record<string, unknown> & { orders: unknown[]; clients: { id: string; name: string }[] }; revision: number };
+    const stored = async () => {
+      await db.exec("reset role");
+      return (await db.query<Stored>("select payload,revision from public.company_data where company_id=$1", [tenant])).rows[0];
+    };
+    const save = async (change: (payload: Stored["payload"]) => Stored["payload"]) => {
+      const current = await stored();
+      await as(tenantOwner);
+      await db.query("select public.save_company_data($1::jsonb,$2)", [JSON.stringify(change(structuredClone(current.payload))), current.revision]);
+      return stored();
+    };
+    const before = await stored();
+    const order = { ...payload.orders[0], clientId: before.payload.clients[0]?.id ?? payload.orders[0].clientId };
+    // Contrato com Operação e Cadastros: pedidos gravam; o Financeiro (não liberado) mantém a versão salva.
+    let after = await save((data) => ({ ...data, finance: { hacked: true }, orders: [order] }));
+    expect(after.payload.finance).toEqual(before.payload.finance);
+    expect(after.payload.orders).toEqual([order]);
+    await as(tenantOwner);
+    expect(await call<{ role: string }>("select public.mobile_company_data() as data")).toMatchObject({ role: "admin" });
+
+    await as(platform);
+    await db.query("select public.platform_save_contract($1,$2)", [tenant, JSON.stringify({ ...contract, modules: ["registry"] })]);
+    after = await save((data) => ({ ...data, orders: [], clients: [...data.clients, { ...payload.clients[1], id: "cliente-novo" }] }));
+    expect(after.payload.orders).toEqual([order]);
+    expect(after.payload.clients.map((client) => client.id)).toContain("cliente-novo");
+    await as(tenantOwner);
+    await expect(db.query("select public.mobile_company_data()")).rejects.toThrow("Operação não está liberado");
+    await expect(db.query("select public.client_portal_data()")).rejects.toThrow("Operação não está liberado");
+    await expect(db.query("select public.mobile_company_data_base()")).rejects.toThrow("permission denied");
+    await db.exec("reset role");
+    await expect(db.query(
+      "insert into public.service_requests(company_id,client_id,equipment_id,equipment_name,description,requester_name) values ($1,'c','e','Esteira','Correia rasgada','Academia')",
+      [tenant])).rejects.toThrow("Operação não está liberado");
+    // Manutenção pelo servidor, sem usuário logado, não passa pelo contrato.
+    await db.query("select set_config('request.jwt.claim.sub','',false)");
+    await db.query("update public.company_data set payload = jsonb_set(payload,'{orders}','[]') where company_id=$1", [tenant]);
+    expect((await stored()).payload.orders).toEqual([]);
   });
 });
