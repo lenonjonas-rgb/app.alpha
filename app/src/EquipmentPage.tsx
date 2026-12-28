@@ -4,9 +4,10 @@ import "./TechnicianApp.css";
 import { displayDate, equipmentDisplayCode, equipmentExtraCode } from "./domain";
 import { PortalLogin } from "./PortalLogin";
 import { signOutPortal, usePortalSession } from "./portalSession";
-import { publicEquipmentSchema, publicOrderSchema, serviceRequestSchema } from "./serviceRequests";
+import { displayDateTime, publicAnswerText, publicEquipmentSchema, publicOrderSchema, serviceRequestSchema } from "./serviceRequests";
 import type { PublicEquipment, PublicOrder } from "./serviceRequests";
-import { ServiceRequestList } from "./ServiceRequestList";
+import { ServiceRequestList, ServiceRequestPhotoPicker } from "./ServiceRequestList";
+import type { PickedPhoto } from "./ServiceRequestList";
 import { supabase } from "./supabase";
 import { errorMessage } from "./useDatabase";
 
@@ -16,6 +17,7 @@ export default function EquipmentPage({ companyId, equipmentId }: { companyId: s
   const [loadError, setLoadError] = useState("");
   const [opening, setOpening] = useState(false);
   const [description, setDescription] = useState("");
+  const [photos, setPhotos] = useState<PickedPhoto[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -62,10 +64,11 @@ export default function EquipmentPage({ companyId, equipmentId }: { companyId: s
     if (!supabase || busy) return;
     setBusy(true); setError(""); setNotice("");
     try {
-      const result = await supabase.rpc("open_service_request", { p_company: companyId, p_equipment: equipmentId, p_description: description });
+      const result = await supabase.rpc("open_service_request", { p_company: companyId, p_equipment: equipmentId, p_description: description,
+        ...(photos.length ? { p_photos: photos } : {}) });
       if (result.error) throw result.error;
       serviceRequestSchema.parse(result.data);
-      setDescription(""); setOpening(false);
+      setDescription(""); setPhotos([]); setOpening(false);
       setNotice("Chamado aberto. A assistência técnica foi avisada e acompanhará por aqui.");
       await load();
     } catch (cause) { setError(errorMessage(cause)); }
@@ -103,6 +106,7 @@ export default function EquipmentPage({ companyId, equipmentId }: { companyId: s
             <textarea rows={5} minLength={5} maxLength={2000} required value={description}
               onChange={(event) => setDescription(event.target.value)} placeholder="Ex.: esteira desligando sozinha após 10 minutos de uso." />
           </label>
+          <ServiceRequestPhotoPicker photos={photos} onChange={setPhotos} disabled={busy} />
           <div className="tech-actions">
             <button disabled={busy}>{busy ? "Enviando…" : "Enviar chamado"}</button>
             <button type="button" className="secondary" disabled={busy} onClick={() => setOpening(false)}>Cancelar</button>
@@ -113,7 +117,8 @@ export default function EquipmentPage({ companyId, equipmentId }: { companyId: s
           <a href="?cliente=1">Meus equipamentos</a>
           <button className="secondary" onClick={() => void signOutPortal()}>Sair</button>
         </div>)}
-      {page.requests.length > 0 && <ServiceRequestList requests={page.requests} openId={requestId} onToggle={(id) => setRequestId(requestId === id ? null : id)} />}
+      {page.requests.length > 0 && <ServiceRequestList requests={page.requests} openId={requestId} canViewPhotos={page.canOpenRequest}
+        onToggle={(id) => setRequestId(requestId === id ? null : id)} />}
     </section>
 
     <section className="tech-panel" aria-label="Histórico de manutenção">
@@ -129,17 +134,51 @@ export default function EquipmentPage({ companyId, equipmentId }: { companyId: s
           {item.id && orderId === item.id && <div className="tech-detail">
             {!order && <p role="status">Carregando relatório…</p>}
             {typeof order === "string" && <p role="alert" className="tech-error">{order}</p>}
-            {order && typeof order !== "string" && <>
-              {order.technician && <p><strong>Técnico:</strong> {order.technician}</p>}
-              <p><strong>Relatório do atendimento:</strong></p>
-              <p className="tech-report">{order.report.trim() || "Nenhum relatório registrado."}</p>
-              {order.images.length > 0 && <div className="tech-images">{order.images.map((image) =>
-                <a key={image.id} href={image.data} target="_blank" rel="noreferrer"><img src={image.data} alt={image.name} /></a>)}</div>}
-            </>}
+            {order && typeof order !== "string" && <OrderReport order={order} />}
           </div>}
         </article>;
       })}</div>
     </section>  </main>;
+}
+
+function Image({ image }: { image: PublicOrder["images"][number] }) {
+  return <a href={image.data} target="_blank" rel="noreferrer"><img src={image.data} alt={image.name} /></a>;
+}
+
+/** Tudo o que o técnico registrou no atendimento: horários, questionários/check list, peças, relatório e fotos. */
+function OrderReport({ order }: { order: PublicOrder }) {
+  const imageById = new Map(order.images.map((image) => [image.id, image]));
+  const shown = new Set<string>();
+  const checklists = order.checklists.map((checklist) => ({ ...checklist, questions: checklist.questions.map((question) => {
+    const photos = [question.kind === "Foto" && typeof question.answer === "string" ? imageById.get(question.answer) : undefined,
+      question.justificationPhotoId ? imageById.get(question.justificationPhotoId) : undefined].filter((image) => image !== undefined);
+    photos.forEach((image) => shown.add(image.id));
+    return { question, photos, text: publicAnswerText(question, order.images) };
+  }) }));
+  const otherImages = order.images.filter((image) => !shown.has(image.id));
+  return <>
+    {order.technician && <p><strong>Técnico:</strong> {order.technician}</p>}
+    {order.startedAt && <p><strong>Início do atendimento:</strong> {displayDateTime(order.startedAt)}</p>}
+    {order.finishedAt && <p><strong>Fim do atendimento:</strong> {displayDateTime(order.finishedAt)}</p>}
+    {checklists.map((checklist, index) => <div key={checklist.id ?? index} className="tech-checklist">
+      <p><strong>{checklist.title || "Questionário"}</strong></p>
+      <ul>{checklist.questions.map(({ question, photos, text }, item) => <li key={question.id ?? item}>
+        <span>{question.label}</span>: <strong>{question.kind === "Foto" && photos.length ? "" : text || "—"}</strong>
+        {question.justification.trim() && <div><small>Justificativa: {question.justification.trim()}</small></div>}
+        {photos.length > 0 && <div className="tech-images">{photos.map((image) => <Image key={image.id} image={image} />)}</div>}
+      </li>)}</ul>
+    </div>)}
+    {order.items.length > 0 && <>
+      <p><strong>Peças e serviços:</strong></p>
+      <ul>{order.items.map((item, index) => <li key={index}>{item.quantity ?? 1} × {item.name}</li>)}</ul>
+    </>}
+    <p><strong>Relatório do atendimento:</strong></p>
+    <p className="tech-report">{order.report.trim() || "Nenhum relatório registrado."}</p>
+    {otherImages.length > 0 && <>
+      <p><strong>Fotos e anexos do atendimento:</strong></p>
+      <div className="tech-images">{otherImages.map((image) => <Image key={image.id} image={image} />)}</div>
+    </>}
+  </>;
 }
 
 function Logo() {

@@ -1661,6 +1661,25 @@ td .record-link strong {
   font-size: 11px;
   margin: 12px 0;
 }
+.request-photos {
+  margin-top: 6px;
+  white-space: normal;
+}
+.request-photos summary {
+  cursor: pointer;
+  color: var(--primary, #5142d8);
+}
+.request-photos .tech-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.request-photos .tech-images img {
+  width: 96px;
+  height: 96px;
+  object-fit: cover;
+  border-radius: 6px;
+}
 .preserve-lines {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

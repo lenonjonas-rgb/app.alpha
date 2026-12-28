@@ -6,7 +6,8 @@ import { PortalLogin } from "./PortalLogin";
 import { signOutPortal, usePortalSession } from "./portalSession";
 import { clientPortalSchema, serviceRequestSchema } from "./serviceRequests";
 import type { ClientPortalData } from "./serviceRequests";
-import { ServiceRequestList } from "./ServiceRequestList";
+import { ServiceRequestList, ServiceRequestPhotoPicker } from "./ServiceRequestList";
+import type { PickedPhoto } from "./ServiceRequestList";
 import { supabase } from "./supabase";
 import { equipmentPageUrl } from "./userAccess";
 import { errorMessage } from "./useDatabase";
@@ -17,6 +18,7 @@ export default function ClientPortal() {
   const [loadError, setLoadError] = useState("");
   const [requestFor, setRequestFor] = useState("");
   const [description, setDescription] = useState("");
+  const [photos, setPhotos] = useState<PickedPhoto[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -50,10 +52,11 @@ export default function ClientPortal() {
     if (!supabase || !data || busy) return;
     setBusy(true); setError(""); setNotice("");
     try {
-      const result = await supabase.rpc("open_service_request", { p_company: data.companyId, p_equipment: requestFor, p_description: description });
+      const result = await supabase.rpc("open_service_request", { p_company: data.companyId, p_equipment: requestFor, p_description: description,
+        ...(photos.length ? { p_photos: photos } : {}) });
       if (result.error) throw result.error;
       serviceRequestSchema.parse(result.data);
-      setDescription(""); setRequestFor("");
+      setDescription(""); setPhotos([]); setRequestFor("");
       setNotice("Chamado aberto. Acompanhe a situação abaixo.");
       await load();
     } catch (cause) { setError(errorMessage(cause)); }
@@ -83,9 +86,10 @@ export default function ClientPortal() {
       <label>Descreva o problema
         <textarea rows={5} minLength={5} maxLength={2000} required value={description} onChange={(event) => setDescription(event.target.value)} />
       </label>
+      <ServiceRequestPhotoPicker photos={photos} onChange={setPhotos} disabled={busy} />
       <div className="tech-actions">
         <button disabled={busy}>{busy ? "Enviando…" : "Enviar chamado"}</button>
-        <button type="button" disabled={busy} onClick={() => { setRequestFor(""); setError(""); }}>Cancelar</button>
+        <button type="button" disabled={busy} onClick={() => { setRequestFor(""); setPhotos([]); setError(""); }}>Cancelar</button>
       </div>
     </form>}
 

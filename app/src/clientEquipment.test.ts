@@ -95,6 +95,17 @@ describe("linhas e equipamentos dos clientes", () => {
     delete global.settings.equipmentSequences;
     global.equipment.forEach((item: { number: number }, index: number) => { item.number = 10 + index; });
     expect(validateDatabase(global).equipment.map((item) => item.number)).toEqual(loaded.equipment.map((item) => item.number));
+
+    // Unidades desvinculadas com números globais menores não empurram as vinculadas: estas começam em 01.
+    const clientId = loaded.equipment[0].clientId;
+    const withUnlinked = JSON.parse(JSON.stringify(global));
+    withUnlinked.equipment.forEach((item: { clientId: string; number: number; unlinked?: true }, index: number) => {
+      if (item.clientId === clientId && index === 0) item.unlinked = true;
+    });
+    const converted = validateDatabase(withUnlinked).equipment.filter((item) => item.clientId === clientId);
+    const linkedCount = converted.filter((item) => !item.unlinked).length;
+    expect(converted.filter((item) => !item.unlinked).map((item) => item.number)).toEqual(Array.from({ length: linkedCount }, (_, index) => index + 1));
+    expect(converted.find((item) => item.unlinked)?.number).toBe(linkedCount + 1);
   });
   it("a etiqueta mostra o número da academia e o código permanente em letra menor", async () => {
     const unit = { ...fixture().equipment[0], number: 7, assetCode: "PATRIMONIO-7", serial: "SN-7" };

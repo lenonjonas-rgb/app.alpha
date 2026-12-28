@@ -81,6 +81,9 @@ import type { DropdownAction } from "./DropdownMenu";
 import { GroupedNavigation } from "./GroupedNavigation";
 import { EditorModal, InventoryCountModal, MovementModal } from "./Forms";
 import type { Editor, FormKind } from "./Forms";
+import { editorRecordKey, serviceRequestOrderDraft } from "./serviceRequests";
+import type { ServiceRequest } from "./serviceRequests";
+import { supabase } from "./supabase";
 import { CloudAccess } from "./CloudAccess";
 import { OrderPrintable, OrderWorkspace } from "./OrderWorkspace";
 import { OrderBillingModal } from "./OrderBillingModal";
@@ -176,6 +179,12 @@ const editorDraftKey = (scope: string) =>
 const editorKinds: FormKind[] = [
   "client", "equipment", "product", "service", "order", "quote", "movement",
 ];
+function validEditorServiceRequest(value: unknown) {
+  if (!value || typeof value !== "object") return false;
+  const request = value as Record<string, unknown>;
+  return typeof request.id === "string" && typeof request.title === "string" && typeof request.notes === "string" &&
+    typeof request.photoCount === "number";
+}
 function readEditorDraft(scope: string): Editor | null {
   const key = editorDraftKey(scope);
   try {
@@ -189,6 +198,7 @@ function readEditorDraft(scope: string): Editor | null {
       ("clientId" in value && typeof value.clientId !== "string") ||
       ("equipmentId" in value && typeof value.equipmentId !== "string") ||
       ("contractId" in value && typeof value.contractId !== "string") ||
+      ("serviceRequest" in value && !validEditorServiceRequest(value.serviceRequest)) ||
       ("presentation" in value && (value.presentation !== "proposal" || value.kind !== "quote")))
       return null;
     return { ...value, kind: value.kind as FormKind };
@@ -360,6 +370,7 @@ export default function App() {
     presentation?: "proposal";
   } | null>(null);
   const [notice, setNotice] = useState("");
+  const [requestsVersion, setRequestsVersion] = useState(0);
   const [salesStart, setSalesStart] = useState<{ tab: "nfe" | "nfse"; serviceOrderId?: string; quoteId?: string; nonce: number } | null>(null);
   const [printRequest, setPrintRequest] = useState<{ id: string; technician: boolean } | null>(null);
   const [billingOrderId, setBillingOrderId] = useState("");
@@ -425,7 +436,7 @@ export default function App() {
     if (cloud.saveVersion < pending.targetVersion) return;
     for (const key of [
       editorDraftKey(pending.scope),
-      `alpha-tec.form-draft.v1.${pending.scope}.${pending.editor.kind}.${pending.editor.id ?? "new"}`,
+      `alpha-tec.form-draft.v1.${pending.scope}.${pending.editor.kind}.${editorRecordKey(pending.editor)}`,
     ]) {
       try {
         sessionStorage.removeItem(key);
@@ -575,6 +586,27 @@ export default function App() {
     setEditor({ kind, id, ...(presentation ? { presentation } : {}) });
     setDetail(null);
   }
+  function openServiceRequestOrder(request: ServiceRequest) {
+    const draft = serviceRequestOrderDraft(database!, request);
+    setEditor({ kind: "order", clientId: draft.clientId, ...(draft.equipmentId ? { equipmentId: draft.equipmentId } : {}),
+      serviceRequest: { id: draft.id, title: draft.title, notes: draft.notes, photoCount: draft.photoCount } });
+    setDetail(null);
+  }
+  /** Depois que a nuvem confirmar a OS, marca o chamado como "OS gerada" com o número da OS. */
+  function linkServiceRequestOrder(requestId: string, orderId: string, code: string, saved: Promise<void>) {
+    // Se a gravação falhar, o próprio salvamento avisa e descarta a OS; o chamado continua pendente.
+    saved.then(async () => {
+      try {
+        if (!supabase) return;
+        const result = await supabase.rpc("update_service_request", { p_id: requestId, p_status: "OS gerada", p_order_id: orderId,
+          p_response: `Atendimento agendado na ${code}.` });
+        if (result.error) throw result.error;
+        setNotice(`${code} gerada e vinculada ao chamado.`);
+      } catch (cause) {
+        setError(`A ${code} foi salva, mas o chamado não foi atualizado: ${errorMessage(cause)} Clique em "Gerar OS" no chamado para concluir o vínculo.`);
+      } finally { setRequestsVersion((version) => version + 1); }
+    }, () => undefined);
+  }
   function closeEditor(saved = false) {
     if (saved && cloud.enabled && editor && cloud.draftScope) {
       pendingEditorCleanup.current = {
@@ -586,7 +618,7 @@ export default function App() {
       try {
         sessionStorage.removeItem(editorDraftKey(cloud.draftScope));
         sessionStorage.removeItem(
-          `alpha-tec.form-draft.v1.${cloud.draftScope}.${editor?.kind}.${editor?.id ?? "new"}`,
+          `alpha-tec.form-draft.v1.${cloud.draftScope}.${editor?.kind}.${editor ? editorRecordKey(editor) : "new"}`,
         );
       } catch (error) {
         console.warn("Não foi possível remover o formulário temporário.", error);
@@ -1877,8 +1909,8 @@ export default function App() {
           </Suspense>}
           {view === "questionnaires" && <QuestionnaireCatalog data={database} commit={commit} onSuccess={setNotice} />}
           {view === "requests" && <Suspense fallback={<p role="status">Carregando chamados…</p>}>
-            <ServiceRequestsPanel data={database} commit={commit} cloud={cloud.enabled}
-              onSuccess={setNotice} onOpenOrder={openFullOrder} />
+            <ServiceRequestsPanel data={database} cloud={cloud.enabled} reloadVersion={requestsVersion}
+              onSuccess={setNotice} onOpenOrder={openFullOrder} onCreateOrder={openServiceRequestOrder} />
           </Suspense>}
           {view === "settings" && (
             <SettingsPanel
@@ -1931,13 +1963,14 @@ export default function App() {
           />
         ) : (
           <EditorModal
-            key={`${editor.kind}-${editor.id ?? editor.date ?? "new"}`}
+            key={`${editor.kind}-${editor.id ?? editor.serviceRequest?.id ?? editor.date ?? "new"}`}
             editor={editor}
             data={database}
             commit={commit}
             draftScope={cloud.draftScope}
             onClose={closeEditor}
             onSuccess={setNotice}
+            onOrderSaved={linkServiceRequestOrder}
             onClientEquipment={(id) => { closeEditor(); setClientEquipmentId(id); }}
           />
         ))}

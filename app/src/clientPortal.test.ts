@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { demoDatabase } from "./domain";
 import { equipmentLabelsHtml } from "./equipmentLabels";
-import { addServiceRequestOrder, averageServiceTime, formatDuration, formatServiceRequestNumber, serviceRequestDuration, serviceRequestStatusLabel } from "./serviceRequests";
+import { averageServiceTime, formatDuration, formatServiceRequestNumber, serviceRequestDuration, serviceRequestOrderDraft, serviceRequestStatusLabel } from "./serviceRequests";
 import type { ServiceRequest } from "./serviceRequests";
 import { enforceBrowserSessionLimit } from "./sessionLimit";
 import { browserSessionExpired, browserSessionExpiresAt, equipmentPageTarget, equipmentPageUrl } from "./userAccess";
@@ -74,21 +74,19 @@ describe("QR code dos equipamentos", () => {
 });
 
 describe("Chamados das academias", () => {
-  it("gera a OS com o id do chamado e não duplica em nova tentativa", () => {
+  it("prepara a Nova OS do chamado com o id do chamado, título e observações", () => {
     const data = demoDatabase();
-    const equipment = data.equipment.find((item) => item.clientId)!;
+    const equipment = data.equipment.find((item) => item.clientId && !item.unlinked)!;
     const request: ServiceRequest = {
       id: "6b0f9c1e-1111-4222-8333-444455556666", number: 12, clientId: equipment.clientId, equipmentId: equipment.id,
-      equipmentName: equipment.name, description: "Esteira desligando sozinha.", requesterName: "Recepção",
+      equipmentName: equipment.name, description: "Esteira desligando sozinha.", requesterName: "Recepção", photoCount: 2,
       status: "Aberto", orderId: null, response: "", createdAt: "2026-01-01T10:00:00Z", updatedAt: "2026-01-01T10:00:00Z", finishedAt: null,
     };
-    const once = addServiceRequestOrder(data, request);
-    const order = once.orders.find((item) => item.id === request.id)!;
-    expect(order).toMatchObject({ clientId: equipment.clientId, equipmentId: equipment.id, type: "Corretiva", status: "Aberta" });
-    expect(order.title).toContain("CH-0012");
-    expect(order.notes).toContain("Esteira desligando sozinha.");
-    expect(addServiceRequestOrder(once, request)).toBe(once);
-    expect(() => addServiceRequestOrder(data, { ...request, clientId: "removido" })).toThrow("academia");
+    const draft = serviceRequestOrderDraft(data, request);
+    expect(draft).toMatchObject({ id: request.id, clientId: equipment.clientId, equipmentId: equipment.id, photoCount: 2 });
+    expect(draft.title).toContain("CH-0012");
+    expect(draft.notes).toContain("Esteira desligando sozinha.");
+    expect(() => serviceRequestOrderDraft(data, { ...request, clientId: "removido" })).toThrow("academia");
   });
   it("calcula o TMA só com os chamados finalizados", () => {
     const base = { createdAt: "2026-01-01T10:00:00Z", status: "OS gerada" as const };

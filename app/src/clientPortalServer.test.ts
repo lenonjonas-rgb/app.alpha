@@ -19,7 +19,23 @@ ownOrder.history = [...ownOrder.history, { id: "fim", at: "2026-01-05T15:00:00.0
 const pixel = "data:image/png;base64,iVBORw0KGgo=";
 ownOrder.details = { ...getOrderDetails(ownOrder), report: "Troca da correia e lubrificação.", attachments: [
   { id: "foto", name: "antes.png", mime: "image/png", size: 8, data: pixel, at: "2026-01-05T14:00:00.000Z" },
+  { id: "foto-outro", name: "outro.png", mime: "image/png", size: 8, data: pixel, at: "2026-01-05T14:00:00.000Z" },
   { id: "pdf", name: "nota.pdf", mime: "application/pdf", size: 8, data: "data:application/pdf;base64,JVBERg==", at: "2026-01-05T14:00:00.000Z" },
+], items: [{ id: "peca", kind: "produto", referenceId: "p1", name: "Correia dentada", quantity: 1, price: 12345, discount: 0 }],
+activities: [
+  { id: "in", kind: "Check-in", at: "2026-01-05T13:00:00.000Z", technician: ownOrder.technician, reason: "", justification: "", origin: "Android" },
+  { id: "out", kind: "Check-out", at: "2026-01-05T15:00:00.000Z", technician: ownOrder.technician, reason: "", justification: "", origin: "Android" },
+], signature: { signer: "Gerente Sigiloso", image: pixel, at: "2026-01-05T15:00:00.000Z" },
+checklists: [
+  { id: "prev", title: "Preventiva esteira", equipmentId: ownEquipment.id, questions: [
+    { id: "q1", label: "Lubrificou a lona?", kind: "Sim ou Não", required: true, options: [], answer: "Nao", justificationOn: "Nao", justification: "Lona nova" },
+    { id: "q2", label: "Itens verificados", kind: "Multipla escolha", required: false, options: ["Motor", "Correia"], answer: ["Motor", "Correia"] },
+    { id: "q3", label: "Foto do painel", kind: "Foto", required: false, options: [], answer: "foto" },
+    { id: "q4", label: "Assinatura", kind: "Assinatura", required: false, options: [], answer: "" },
+  ] },
+  { id: "outro", title: "Preventiva bicicleta", equipmentId: "outro-equipamento", questions: [
+    { id: "o1", label: "Foto da bicicleta", kind: "Foto", required: false, options: [], answer: "foto-outro" },
+  ] },
 ] };
 const archivedOrder = { ...structuredClone(ownOrder), id: "os-arquivada", code: "OS-ARQ-1",
   details: { ...getOrderDetails(ownOrder), archived: true } };
@@ -47,7 +63,8 @@ beforeAll(async () => {
   `);
   for (const file of ["20261008010000_tenant_auth_and_company_data.sql", "20261009010000_android_technicians.sql",
     "20261009030000_user_levels.sql", "20261228010000_client_portal.sql", "20261229010000_equipment_number_public.sql",
-    "20261230010000_service_request_numbers.sql", "20261231010000_public_service_requests.sql"])
+    "20261230010000_service_request_numbers.sql", "20261231010000_public_service_requests.sql",
+    "20270101010000_service_request_photos_public_report.sql"])
     await db.exec(await readFile(new URL(`../../supabase/migrations/${file}`, import.meta.url), "utf8"));
   await db.query("insert into auth.users values ($1,'owner@example.test')", [owner]);
   await db.query("insert into public.companies (id,name,created_by) values ($1,'Alpha Tec',$2)", [company, owner]);
@@ -105,8 +122,20 @@ describe("portal da academia e QR dos equipamentos", () => {
     expect(history.find((item) => item.code === ownOrder.code)?.id).toBe(ownOrder.id);
     const order = await call<{ code: string; report: string; images: { id: string; data: string }[] }>(
       "select public.public_equipment_order($1,$2,$3) as data", [company, ownEquipment.id, ownOrder.id]);
-    expect(order).toMatchObject({ code: ownOrder.code, report: "Troca da correia e lubrificação.", images: [{ id: "foto", data: pixel }] });
+    expect(order).toMatchObject({ code: ownOrder.code, report: "Troca da correia e lubrificação.", images: [{ id: "foto", data: pixel }],
+      startedAt: "2026-01-05T13:00:00.000Z", finishedAt: "2026-01-05T15:00:00.000Z",
+      items: [{ name: "Correia dentada", quantity: 1 }],
+      checklists: [{ title: "Preventiva esteira", questions: [
+        { label: "Lubrificou a lona?", answer: "Nao", justification: "Lona nova" },
+        { label: "Itens verificados", answer: ["Motor", "Correia"] },
+        { label: "Foto do painel", kind: "Foto", answer: "foto" },
+        { label: "Assinatura", answer: "", signed: true },
+      ] }] });
+    expect((order as unknown as { checklists: object[] }).checklists).toHaveLength(1);
     expect(JSON.stringify(order)).not.toContain("sigilosa");
+    expect(JSON.stringify(order)).not.toContain("Sigiloso");
+    expect(JSON.stringify(order)).not.toContain("12345");
+    expect(JSON.stringify(order)).not.toContain("foto-outro");
     expect(JSON.stringify(order)).not.toContain("pdf");
     expect(await call("select public.public_equipment_order($1,$2,$3) as data", [company, foreignEquipment.id, ownOrder.id])).toBeNull();
     await expect(db.query("select public.open_service_request($1,$2,'Esteira parada')", [company, ownEquipment.id])).rejects.toThrow();
@@ -124,6 +153,19 @@ describe("portal da academia e QR dos equipamentos", () => {
     expect(opened).toMatchObject({ status: "Aberto", requesterName: "Academia", number: 1, finishedAt: null });
     const second = await call<{ number: number }>("select public.open_service_request($1,$2,'Bicicleta com ruído') as data", [company, ownEquipment.id]);
     expect(second.number).toBe(2);
+    await expect(db.query("select public.open_service_request($1,$2,'Com foto falsa',$3)",
+      [company, ownEquipment.id, JSON.stringify([{ name: "x.svg", data: "data:image/svg+xml;base64,PHN2Zz4=" }])])).rejects.toThrow("Foto inválida");
+    await expect(db.query("select public.open_service_request($1,$2,'Fotos demais',$3)",
+      [company, ownEquipment.id, JSON.stringify(Array(4).fill({ name: "a.png", data: pixel }))])).rejects.toThrow("no máximo 3");
+    const withPhoto = await call<{ id: string; number: number; photoCount: number }>(
+      "select public.open_service_request($1,$2,'Painel quebrado',$3) as data",
+      [company, ownEquipment.id, JSON.stringify([{ name: "painel.png", data: pixel, size: 999999999 }])]);
+    expect(withPhoto).toMatchObject({ number: 3, photoCount: 1 });
+    expect(await call("select public.service_request_photos($1) as data", [withPhoto.id]))
+      .toEqual([expect.objectContaining({ name: "painel.png", mime: "image/png", size: 9, data: pixel })]);
+    await db.exec("reset role");
+    await db.query("delete from public.service_requests where id = $1", [withPhoto.id]);
+    await as(gymUser);
     const page = await call<{ canOpenRequest: boolean; requests: { id: string }[] }>(
       "select public.public_equipment($1,$2) as data", [company, ownEquipment.id]);
     expect(page.canOpenRequest).toBe(true);
@@ -151,6 +193,7 @@ describe("portal da academia e QR dos equipamentos", () => {
       requesterName: null, response: null, orderId: null, clientId: "" });
     expect(visitor.requests).toHaveLength(2);
     expect(JSON.stringify(visitor)).not.toContain("Técnico agendado");
+    await expect(db.query("select public.service_request_photos($1)", [opened.id])).rejects.toThrow();
     const foreignVisitor = await call<{ requests: object[] }>("select public.public_equipment($1,$2) as data", [company, foreignEquipment.id]);
     expect(foreignVisitor.requests).toEqual([]);
   });

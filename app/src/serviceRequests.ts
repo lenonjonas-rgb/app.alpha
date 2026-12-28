@@ -1,6 +1,7 @@
 import { z } from "zod";
-import { defaultQuestionnaires, equipmentDisplayCode, localDay, nextDocumentCode, orderDetailsSchema, validateDatabase } from "./domain";
-import type { Database, Order } from "./domain";
+import { equipmentDisplayCode } from "./domain";
+import type { Database } from "./domain";
+import { supabase } from "./supabase";
 
 export const serviceRequestStatuses = ["Aberto", "Em análise", "OS gerada", "Recusado"] as const;
 export type ServiceRequestStatus = typeof serviceRequestStatuses[number];
@@ -20,6 +21,7 @@ export const serviceRequestSchema = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
   finishedAt: z.string().nullish().transform((value) => value ?? null),
+  photoCount: z.number().int().nonnegative().nullish().transform((value) => value ?? 0),
   orderCode: z.string().nullable().optional(),
   orderSituation: z.string().nullable().optional(),
 });
@@ -56,12 +58,46 @@ export const clientPortalSchema = z.object({
 });
 export type ClientPortalData = z.infer<typeof clientPortalSchema>;
 
+const imageData = z.string().regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/);
+// Campos do relatório completo: servidores ainda sem a migration não os enviam.
 export const publicOrderSchema = z.object({
   id: z.string(), code: z.string().nullable(), date: z.string().nullable(), type: z.string().nullable(),
   situation: z.string().nullable(), technician: z.string().nullable(), report: z.string(),
-  images: z.array(z.object({ id: z.string(), name: z.string(), data: z.string().regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/) })),
+  startedAt: z.string().nullish().transform((value) => value ?? null),
+  finishedAt: z.string().nullish().transform((value) => value ?? null),
+  checklists: z.array(z.object({
+    id: z.string().nullable(), title: z.string().nullable(),
+    questions: z.array(z.object({
+      id: z.string().nullable(), label: z.string().nullable(), kind: z.string().nullable(),
+      answer: z.union([z.string(), z.array(z.string())]).nullable(),
+      justification: z.string().default(""), justificationPhotoId: z.string().default(""), signed: z.boolean().default(false),
+    })),
+  })).nullish().transform((value) => value ?? []),
+  items: z.array(z.object({ name: z.string().nullable(), quantity: z.number().nullable() })).nullish().transform((value) => value ?? []),
+  images: z.array(z.object({ id: z.string(), name: z.string(), data: imageData })),
 });
 export type PublicOrder = z.infer<typeof publicOrderSchema>;
+export type PublicOrderQuestion = PublicOrder["checklists"][number]["questions"][number];
+
+/** Resposta legível de uma pergunta do questionário no relatório público (mesmas regras da OS). */
+export function publicAnswerText(question: PublicOrderQuestion, images: PublicOrder["images"]) {
+  if (question.kind === "Assinatura") return question.signed ? "Assinado" : "";
+  if (question.kind === "Foto") return images.some((image) => image.id === question.answer) ? "Foto anexada" : "";
+  if (Array.isArray(question.answer)) return question.answer.join("; ");
+  const answer = question.answer ?? "";
+  return ["Check", "Sim ou Não"].includes(question.kind ?? "") && answer === "Nao" ? "Não" : answer;
+}
+
+export const serviceRequestPhotosSchema = z.array(z.object({ id: z.string(), name: z.string(), mime: z.string(), size: z.number(), data: imageData, at: z.string() }));
+export type ServiceRequestPhoto = z.infer<typeof serviceRequestPhotosSchema>[number];
+
+/** Busca as fotos do chamado sob demanda (as listas só trazem a quantidade). */
+export async function loadServiceRequestPhotos(id: string): Promise<ServiceRequestPhoto[]> {
+  if (!supabase) throw new Error("Configuração Supabase ausente.");
+  const result = await supabase.rpc("service_request_photos", { p_id: id });
+  if (result.error) throw result.error;
+  return serviceRequestPhotosSchema.parse(result.data ?? []);
+}
 
 export const formatServiceRequestNumber = (request: Pick<ServiceRequest, "number">) =>
   request.number ? `CH-${String(request.number).padStart(4, "0")}` : "Chamado";
@@ -96,36 +132,32 @@ export function displayDateTime(value: string) {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
 }
 
+/** Identifica o rascunho do formulário: registro editado, chamado de origem ou "new". */
+export function editorRecordKey(editor: { id?: string; serviceRequest?: { id: string } }) {
+  return editor.id ?? (editor.serviceRequest ? `chamado-${editor.serviceRequest.id}` : "new");
+}
+
+/** OS em edição aberta a partir de um chamado: vai para o formulário de Nova OS já preenchida. */
+export type ServiceRequestOrderDraft = { id: string; title: string; notes: string; photoCount: number; clientId: string; equipmentId: string };
+
 /**
- * Cria a OS do chamado usando o id do chamado como id da OS: se o vínculo no servidor falhar,
+ * Dados iniciais da OS do chamado. A OS usa o id do chamado: se o vínculo no servidor falhar,
  * uma nova tentativa reaproveita a mesma OS em vez de duplicá-la.
  */
-export function addServiceRequestOrder(data: Database, request: ServiceRequest): Database {
-  if (data.orders.some((order) => order.id === request.id)) return data;
+export function serviceRequestOrderDraft(data: Database, request: ServiceRequest): ServiceRequestOrderDraft {
   const client = data.clients.find((item) => item.id === request.clientId);
   if (!client) throw new Error("A academia deste chamado não está mais cadastrada.");
   const equipment = data.equipment.find((item) => item.id === request.equipmentId);
-  const at = new Date().toISOString();
   const name = equipment?.name || request.equipmentName || "equipamento";
-  const order: Order = {
+  const label = request.number ? `Chamado ${formatServiceRequestNumber(request)}` : "Chamado";
+  return {
     id: request.id,
-    code: nextDocumentCode(data, "OS"),
-    clientId: client.id,
-    equipmentId: equipment && equipment.clientId === client.id ? equipment.id : "",
-    title: `${request.number ? `Chamado ${formatServiceRequestNumber(request)}` : "Chamado"} · ${name}`.slice(0, 160),
-    technician: data.settings.technician,
-    technicianUserId: "",
-    date: localDay(),
-    time: "09:00",
-    duration: 60,
-    type: "Corretiva",
-    priority: "Media",
-    status: "Aberta",
-    details: orderDetailsSchema.parse({ createdAt: at, ...defaultQuestionnaires(data, "Corretiva") }),
-    notes: [`${request.number ? `Chamado ${formatServiceRequestNumber(request)}` : "Chamado"} aberto por ${request.requesterName || "usuário da academia"} em ${displayDateTime(request.createdAt)}.`,
+    title: `${label} · ${name}`.slice(0, 160),
+    notes: [`${label} aberto por ${request.requesterName || "usuário da academia"} em ${displayDateTime(request.createdAt)}.`,
       `Equipamento: ${name}${equipment ? ` (${equipmentDisplayCode(equipment)})` : ""}`,
       request.description].join("\n\n").slice(0, 5000),
-    history: [{ id: crypto.randomUUID(), at, description: `Criada pelo chamado da academia aberto em ${displayDateTime(request.createdAt)}` }],
+    photoCount: request.photoCount,
+    clientId: client.id,
+    equipmentId: equipment && equipment.clientId === client.id && !equipment.unlinked ? equipment.id : "",
   };
-  return validateDatabase({ ...data, orders: [...data.orders, order] });
 }

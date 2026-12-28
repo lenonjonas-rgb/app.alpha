@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
 import { equipmentDisplayCode } from "./domain";
 import type { Database } from "./domain";
-import { addServiceRequestOrder, displayDateTime, formatServiceRequestNumber, serviceRequestListSchema, serviceRequestSchema, serviceRequestStatusLabel } from "./serviceRequests";
+import { displayDateTime, formatServiceRequestNumber, serviceRequestListSchema, serviceRequestSchema, serviceRequestStatusLabel } from "./serviceRequests";
 import type { ServiceRequest, ServiceRequestStatus } from "./serviceRequests";
+import { ServiceRequestPhotos } from "./ServiceRequestList";
 import { supabase } from "./supabase";
 import { errorMessage } from "./useDatabase";
 
-type Commit = (update: Database | ((current: Database) => Database)) => void | Promise<void>;
 const filters = [["pending", "Pendentes"], ["OS gerada", "OS gerada"], ["Recusado", "Recusados"], ["all", "Todos"]] as const;
 
-export default function ServiceRequestsPanel({ data, commit, cloud, onSuccess, onOpenOrder }: {
-  data: Database; commit: Commit; cloud: boolean; onSuccess: (message: string) => void; onOpenOrder: (id: string) => void;
+export default function ServiceRequestsPanel({ data, cloud, reloadVersion, onSuccess, onOpenOrder, onCreateOrder }: {
+  data: Database; cloud: boolean; reloadVersion: number; onSuccess: (message: string) => void; onOpenOrder: (id: string) => void;
+  /** Abre o formulário de Nova OS preenchido com o chamado; o vínculo é feito depois de salvar. */
+  onCreateOrder: (request: ServiceRequest) => void;
 }) {
   const [requests, setRequests] = useState<ServiceRequest[] | null>(null);
   const [filter, setFilter] = useState<typeof filters[number][0]>("pending");
@@ -26,7 +28,7 @@ export default function ServiceRequestsPanel({ data, commit, cloud, onSuccess, o
   useEffect(() => {
     if (!cloud) return;
     void Promise.resolve().then(load).catch((cause) => setError(errorMessage(cause)));
-  }, [cloud, load]);
+  }, [cloud, load, reloadVersion]);
 
   async function update(request: ServiceRequest, status: ServiceRequestStatus, orderId: string | null, response: string) {
     if (!supabase) return;
@@ -40,16 +42,18 @@ export default function ServiceRequestsPanel({ data, commit, cloud, onSuccess, o
     try { await action(); } catch (cause) { setError(errorMessage(cause)); }
     finally { setBusyId(""); }
   }
-  const generateOrder = (request: ServiceRequest) => run(request, async () => {
-    let code = "";
-    await commit((current) => {
-      const next = addServiceRequestOrder(current, request);
-      code = next.orders.find((order) => order.id === request.id)?.code ?? "";
-      return next;
+  const generateOrder = (request: ServiceRequest) => {
+    const order = data.orders.find((item) => item.id === request.id);
+    // OS já salva com o id do chamado (vínculo anterior falhou): só conclui o vínculo.
+    if (order) void run(request, async () => {
+      await update(request, "OS gerada", order.id, `Atendimento agendado na ${order.code}.`);
+      onSuccess(`${order.code} vinculada ao chamado.`);
     });
-    await update(request, "OS gerada", request.id, `Atendimento agendado na ${code}.`);
-    onSuccess(`${code} gerada a partir do chamado. Ajuste técnico, data e horário na OS.`);
-  });
+    else {
+      setError("");
+      try { onCreateOrder(request); } catch (cause) { setError(errorMessage(cause)); }
+    }
+  };
   const refuse = (request: ServiceRequest) => {
     const response = window.prompt("Motivo da recusa (aparece para a academia):", request.response);
     if (response === null) return;
@@ -79,14 +83,16 @@ export default function ServiceRequestsPanel({ data, commit, cloud, onSuccess, o
           <td>{displayDateTime(request.createdAt)}<br /><small>{request.requesterName}</small></td>
           <td>{data.clients.find((client) => client.id === request.clientId)?.name ?? "Cliente removido"}</td>
           <td>{equipment?.name ?? request.equipmentName}<br /><small className="equipment-code">{equipment ? equipmentDisplayCode(equipment) : ""}</small></td>
-          <td className="preserve-lines">{request.description}{request.response && <><br /><small>Resposta: {request.response}</small></>}</td>
+          <td className="preserve-lines">{request.description}{request.response && <><br /><small>Resposta: {request.response}</small></>}
+            {request.photoCount > 0 && <details className="request-photos"><summary>{request.photoCount} foto(s)</summary>
+              <ServiceRequestPhotos request={request} canView /></details>}</td>
           <td>{serviceRequestStatusLabel(request)}{request.orderCode && <><br /><small>{request.orderCode} · {request.orderSituation}</small></>}</td>
           <td><div className="row-actions">
             {request.orderId && <button type="button" className="text-button" onClick={() => onOpenOrder(request.orderId!)}>Abrir OS</button>}
             {request.status === "Aberto" && <button type="button" className="text-button" disabled={busy}
               onClick={() => void run(request, () => update(request, "Em análise", null, request.response))}>Em análise</button>}
             {(request.status === "Aberto" || request.status === "Em análise") && <>
-              <button type="button" className="text-button" disabled={busy} onClick={() => void generateOrder(request)}>{busy ? "Salvando…" : "Gerar OS"}</button>
+              <button type="button" className="text-button" disabled={busy} onClick={() => generateOrder(request)}>{busy ? "Salvando…" : "Gerar OS"}</button>
               <button type="button" className="text-button" disabled={busy} onClick={() => refuse(request)}>Recusar</button>
             </>}
             {request.status === "Recusado" && <button type="button" className="text-button" disabled={busy}

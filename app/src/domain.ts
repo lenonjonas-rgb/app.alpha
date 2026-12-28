@@ -1361,11 +1361,13 @@ const automaticEquipmentCode = /^EQ-[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]
 function numberEquipment(data: Database): Database {
   const next = equipmentNumberAllocator(data);
   // Dados da numeração global antiga: renumera cada academia a partir de 1, mantendo a ordem anterior.
+  // As unidades vinculadas vêm primeiro (01, 02...); as já desvinculadas recebem os números seguintes.
   const renumbered = new Map<string, number>();
   if (!data.settings.equipmentSequences) {
     const counters = new Map<string, number>();
     data.equipment.map((item, index) => ({ item, index }))
-      .toSorted((a, b) => (a.item.number ?? Number.MAX_SAFE_INTEGER) - (b.item.number ?? Number.MAX_SAFE_INTEGER) || a.index - b.index)
+      .toSorted((a, b) => Number(Boolean(a.item.unlinked)) - Number(Boolean(b.item.unlinked)) ||
+        (a.item.number ?? Number.MAX_SAFE_INTEGER) - (b.item.number ?? Number.MAX_SAFE_INTEGER) || a.index - b.index)
       .forEach(({ item }) => {
         const number = (counters.get(item.clientId) ?? 0) + 1;
         counters.set(item.clientId, number);

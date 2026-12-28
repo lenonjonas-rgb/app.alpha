@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import { z } from "zod";
 import { Minus, Plus, Save, Trash2 } from "lucide-react";
 import {
+  attachmentSchema,
   currency,
   localDay,
   equipmentSelectionSchema,
@@ -42,6 +43,7 @@ import { clientMunicipality } from "./clientReporting";
 import { ClientPicker } from "./ClientPicker";
 import { useTechnicians } from "./useTechnicians";
 import { cloudEnabled } from "./supabase";
+import { loadServiceRequestPhotos, editorRecordKey } from "./serviceRequests";
 import { displayLogin } from "./userAccess";
 import {
   formatCnpj,
@@ -80,6 +82,8 @@ export type Editor = {
   clientId?: string;
   equipmentId?: string;
   contractId?: string;
+  /** Nova OS aberta a partir de um chamado da academia (a OS recebe o id do chamado). */
+  serviceRequest?: { id: string; title: string; notes: string; photoCount: number };
 };
 type SavedFormControl = {
   name: string;
@@ -89,7 +93,7 @@ type SavedFormControl = {
 };
 type SavedFormDraft = Record<string, SavedFormControl[]>;
 function formDraftKey(scope: string, editor: Editor) {
-  return `alpha-tec.form-draft.v1.${scope}.${editor.kind}.${editor.id ?? "new"}`;
+  return `alpha-tec.form-draft.v1.${scope}.${editor.kind}.${editorRecordKey(editor)}`;
 }
 function readFormDraft(key: string): SavedFormDraft | null {
   try {
@@ -463,14 +467,17 @@ export function EditorModal({
   onClose,
   onSuccess,
   onClientEquipment,
+  onOrderSaved,
 }: {
   editor: Editor;
   data: Database;
-  commit: (update: Database | ((data: Database) => Database)) => void;
+  commit: (update: Database | ((data: Database) => Database)) => void | Promise<void>;
   draftScope: string;
   onClose: (saved?: boolean) => void;
   onSuccess: (text: string) => void;
   onClientEquipment?: (clientId: string) => void;
+  /** Chamado ao criar a OS de um chamado; `saved` conclui quando a nuvem confirmar a gravação. */
+  onOrderSaved?: (requestId: string, orderId: string, code: string, saved: Promise<void>) => void;
 }) {
   const [error, setError] = useState("");
   const [draftRecovered, setDraftRecovered] = useState(false);
@@ -647,8 +654,11 @@ export function EditorModal({
         } else submittedTravel = { ...submittedTravel, chargeTravel };
         assertTravelReady(submittedTravel, chargeTravel);
       }
-      commit((current) => {
-        const recordId = editor.id ?? makeId();
+      const fromRequest = editor.kind === "order" && !editor.id ? editor.serviceRequest : undefined;
+      const requestAttachments = fromRequest?.photoCount ? (await loadServiceRequestPhotos(fromRequest.id)).map((photo) => attachmentSchema.parse(photo)) : [];
+      let savedOrderCode = "";
+      const saved = commit((current) => {
+        const recordId = editor.id ?? fromRequest?.id ?? makeId();
         const upsert = <RecordType extends { id: string }>(
           records: RecordType[],
           record: RecordType,
@@ -763,6 +773,8 @@ export function EditorModal({
             const existing = current.orders.find(
               (item) => item.id === editor.id,
             );
+            if (fromRequest && current.orders.some((item) => item.id === recordId))
+              throw new Error("Este chamado já gerou uma OS. Atualize a lista de chamados.");
             const date = getText(form, "date");
             const time = getText(form, "time");
             const duration = getNumber(form, "duration");
@@ -793,7 +805,7 @@ export function EditorModal({
               );
             const template = current.questionnaires.find((item) => item.id === questionnaireId && !item.archived);
             if (questionnaireId && (existing || orderEquipment.length === 0) && !template) throw new Error("Questionário indisponível. Selecione um modelo ativo.");
-            const previousDetails = existing ? getOrderDetails(existing) : orderDetailsSchema.parse({ createdAt: new Date().toISOString() });
+            const previousDetails = existing ? getOrderDetails(existing) : orderDetailsSchema.parse({ createdAt: new Date().toISOString(), attachments: requestAttachments });
             const equipmentLinks = orderEquipmentQuestionnaires(current, clientId, orderEquipment, previousDetails.checklists,
               existing ? [existing.equipmentId, ...previousDetails.equipmentIds].filter(Boolean) : []);
             const selectedContractId = existing?.details?.maintenanceContract?.id ?? getText(form, "maintenanceContractId");
@@ -863,10 +875,11 @@ export function EditorModal({
                   at: new Date().toISOString(),
                   description: existing
                     ? "Dados da OS atualizados"
-                    : "OS criada",
+                    : fromRequest ? "OS criada a partir do chamado da academia" : "OS criada",
                 },
               ],
             };
+            savedOrderCode = record.code;
             return { ...current, orders: upsert(current.orders, record) };
           }
           case "quote": {
@@ -910,6 +923,7 @@ export function EditorModal({
             return current;
         }
       });
+      if (fromRequest) onOrderSaved?.(fromRequest.id, fromRequest.id, savedOrderCode, Promise.resolve(saved));
       onSuccess("Registro salvo.");
       onClose(true);
     } catch (cause) {
@@ -1194,7 +1208,7 @@ export function EditorModal({
                   <input
                     autoFocus
                     name="title"
-                    defaultValue={order?.title}
+                    defaultValue={order?.title ?? editor.serviceRequest?.title}
                     required
                     maxLength={250}
                   />
@@ -1389,7 +1403,7 @@ export function EditorModal({
                   Orientações e relato
                   <textarea
                     name="notes"
-                    defaultValue={order ? order.notes : preferenceText(data.settings.preferences, "os.observacaoPadrao")}
+                    defaultValue={order ? order.notes : editor.serviceRequest?.notes ?? preferenceText(data.settings.preferences, "os.observacaoPadrao")}
                     maxLength={6000}
                     rows={4}
                   />

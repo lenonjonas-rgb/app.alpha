@@ -63,6 +63,7 @@ import { Badge, Empty, Modal } from "./components";
 import { preferenceText, preferenceToggle } from "./preferences";
 import { DropdownMenu } from "./DropdownMenu";
 import { EditorModal } from "./Forms";
+import { editorRecordKey } from "./serviceRequests";
 import type { Editor } from "./Forms";
 import { downloadFile, errorMessage } from "./useDatabase";
 import { questionDefinitionSchema, questionKinds, requiresJustification } from "./questionnaireSchema";
@@ -271,7 +272,7 @@ export function OrderWorkspace({
     if (cloudSaveVersion < pending.targetVersion) return;
     try {
       sessionStorage.removeItem(persistedEditorKey);
-      sessionStorage.removeItem(`alpha-tec.form-draft.v1.${draftScope || "local"}.${pending.editor.kind}.${pending.editor.id ?? "new"}`);
+      sessionStorage.removeItem(`alpha-tec.form-draft.v1.${draftScope || "local"}.${pending.editor.kind}.${editorRecordKey(pending.editor)}`);
       pendingEditorCleanup.current = null;
     } catch (cause) {
       console.warn("Não foi possível remover o formulário sincronizado.", cause);
@@ -283,7 +284,7 @@ export function OrderWorkspace({
     } else if (editor) {
       try {
         sessionStorage.removeItem(persistedEditorKey);
-        sessionStorage.removeItem(`alpha-tec.form-draft.v1.${draftScope || "local"}.${editor.kind}.${editor.id ?? "new"}`);
+        sessionStorage.removeItem(`alpha-tec.form-draft.v1.${draftScope || "local"}.${editor.kind}.${editorRecordKey(editor)}`);
       } catch (cause) {
         console.warn("Não foi possível remover o formulário temporário.", cause);
       }
