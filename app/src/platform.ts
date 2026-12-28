@@ -52,7 +52,7 @@ export function contractInput(fields: FormData): ContractInput {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)) throw new Error("Informe a data de início do contrato.");
   if (endDate && endDate < startDate) throw new Error("A data de término não pode ser anterior ao início.");
   return {
-    document: text("document").replace(/\D/g, "").slice(0, 20), contactName: text("contactName"),
+    document: text("document").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 20), contactName: text("contactName"),
     contactEmail: text("contactEmail"), contactPhone: text("contactPhone"), plan: text("plan"),
     monthlyCents: Math.round(monthly * 100), dueDay, startDate, endDate, userLimit, notes: text("notes"),
   };

@@ -3,7 +3,7 @@ import { KeyRound, Trash2 } from "lucide-react";
 import { z } from "zod";
 import { supabase } from "./supabase";
 import { errorMessage } from "./useDatabase";
-import { companyRoles, passwordPinPattern, roleLabels } from "./userAccess";
+import { companyRoles, passwordPinPattern } from "./userAccess";
 import { invokeManageUsers } from "./platform";
 import type { Client } from "./domain";
 
@@ -39,19 +39,13 @@ export function UserSettings({ clients }: { clients: Client[] }) {
     catch (cause) { setError(errorMessage(cause)); }
     finally { setBusy(false); }
   };
-  const staff = users.filter((user) => user.role !== "client");
   const academyUsers = users.filter((user) => user.role === "client");
   return <section className="settings-section">
-    <h2>Usuários</h2>
-    <p>Os usuários da equipe (Master, Administrativo e Técnico) são liberados pelo administrador da plataforma conforme o contrato. Aqui você cria os acessos das academias, que veem somente os equipamentos e chamados da academia vinculada e abrem chamados pelo QR code.</p>
+    <h2>Usuários das academias</h2>
+    <p>Crie os acessos das academias. Cada usuário vê somente os equipamentos e chamados da academia vinculada e abre chamados pelo QR code. Esses usuários não contam no limite de usuários do contrato.</p>
     {error && <p role="alert" className="error-message">{error}</p>}
     {message && <p role="status">{message}</p>}
-    <h3>Equipe</h3>
-    {loading && !users.length ? <p>Carregando usuários…</p> : <div className="table-wrap"><table>
-      <thead><tr><th>Nome</th><th>Login</th><th>Nível</th></tr></thead>
-      <tbody>{staff.map((user) => <tr key={user.userId}><td>{user.name}</td><td>{user.login}</td><td>{roleLabels[user.role]}</td></tr>)}</tbody>
-    </table></div>}
-    <h3>Usuários das academias</h3>
+    {loading && !users.length && <p>Carregando usuários…</p>}
     {!loading && !academyUsers.length && <p className="muted">Nenhum usuário de academia cadastrado.</p>}
     {academyUsers.length > 0 && <div className="table-wrap"><table>
       <thead><tr><th>Nome</th><th>Login</th><th>Academia</th><th aria-label="Ações" /></tr></thead>

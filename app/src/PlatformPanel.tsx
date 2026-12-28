@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { FormEvent } from "react";
+import type { FormEvent, ReactNode } from "react";
 import type { User } from "@supabase/supabase-js";
 import {
   ArrowLeft, Building2, CheckCircle2, ExternalLink, FileText, KeyRound, LoaderCircle, LogIn, LogOut,
@@ -167,20 +167,80 @@ function PlatformHome({ currentUserId }: { currentUserId: string }) {
   </>;
 }
 
-function ContractFields({ contract, disabled }: { contract?: Partial<Omit<ContractInput, "endDate"> & { endDate: string | null }> | null; disabled: boolean }) {
-  return <div className="form-grid">
-    <label className="field">CNPJ<input name="document" defaultValue={contract?.document ? formatCnpj(contract.document) : ""} maxLength={20} disabled={disabled} /></label>
-    <label className="field">Responsável / contato<input name="contactName" defaultValue={contract?.contactName ?? ""} maxLength={100} disabled={disabled} /></label>
-    <label className="field">E-mail<input name="contactEmail" type="email" defaultValue={contract?.contactEmail ?? ""} maxLength={200} disabled={disabled} /></label>
-    <label className="field">Telefone / WhatsApp<input name="contactPhone" defaultValue={contract?.contactPhone ?? ""} maxLength={40} disabled={disabled} /></label>
-    <label className="field">Plano *<input name="plan" required defaultValue={contract?.plan ?? ""} maxLength={100} disabled={disabled} /></label>
-    <label className="field">Valor mensal (R$) *<input name="monthly" type="number" min="0" step="0.01" required
-      defaultValue={contract?.monthlyCents !== undefined ? (contract.monthlyCents / 100).toFixed(2) : ""} disabled={disabled} /></label>
-    <label className="field">Dia de vencimento *<input name="dueDay" type="number" min="1" max="31" required defaultValue={contract?.dueDay ?? 10} disabled={disabled} /></label>
-    <label className="field">Limite de usuários *<input name="userLimit" type="number" min="1" max="1000" required defaultValue={contract?.userLimit ?? 3} disabled={disabled} /></label>
-    <label className="field">Início do contrato *<input name="startDate" type="date" required defaultValue={contract?.startDate ?? localDay()} disabled={disabled} /></label>
-    <label className="field">Término (opcional)<input name="endDate" type="date" defaultValue={contract?.endDate ?? ""} disabled={disabled} /></label>
-    <label className="field platform-wide">Observações<textarea name="notes" rows={3} maxLength={2000} defaultValue={contract?.notes ?? ""} disabled={disabled} /></label>
+type ContractDefaults = Partial<Omit<ContractInput, "endDate"> & { endDate: string | null }> | null | undefined;
+
+function ContractFields({ contract, disabled, nameField, onRegistration }: {
+  contract?: ContractDefaults; disabled: boolean; nameField?: ReactNode;
+  onRegistration?: (registration: CompanyRegistration | null) => void;
+}) {
+  const [cnpj, setCnpj] = useState(contract?.document ?? "");
+  const [lookup, setLookup] = useState<{ status: "idle" | "loading" | "found" | "error"; message: string; registration?: CompanyRegistration }>({ status: "idle", message: "" });
+  const wrapper = useRef<HTMLDivElement>(null);
+  const controller = useRef<AbortController | null>(null);
+  useEffect(() => () => controller.current?.abort(), []);
+  const consult = (value: string) => {
+    controller.current?.abort();
+    const current = new AbortController();
+    controller.current = current;
+    setLookup({ status: "loading", message: "" });
+    const timer = window.setTimeout(() => current.abort(), 15000);
+    lookupCompanyByCnpj(value, current.signal).then((found) => {
+      if (controller.current !== current) return;
+      const fill = (field: string, text: string) => {
+        const input = wrapper.current?.querySelector<HTMLInputElement>(`[name="${field}"]`);
+        if (input && !input.value.trim() && text) input.value = text;
+      };
+      fill("contactEmail", found.email);
+      fill("contactPhone", found.phone.split(" / ")[0] ?? "");
+      setLookup({ status: "found", message: "", registration: found });
+      onRegistration?.(found);
+    }, (cause) => {
+      if (controller.current !== current) return;
+      setLookup({ status: "error", message: current.signal.aborted ? "A consulta demorou demais." : errorMessage(cause) });
+    }).finally(() => window.clearTimeout(timer));
+  };
+  const found = lookup.registration;
+  return <div ref={wrapper}>
+    <h2>Dados da empresa</h2>
+    <div className="form-grid">
+      <label className="field">CNPJ (preenche os dados automaticamente)<span className="platform-inline">
+        <input name="document" value={formatCnpj(cnpj)} inputMode="numeric" placeholder="00.000.000/0000-00" disabled={disabled}
+          aria-describedby="platform-cnpj-status" onChange={(event) => {
+            const next = normalizeCnpj(event.target.value).slice(0, 14);
+            setCnpj(next);
+            controller.current?.abort();
+            controller.current = null;
+            setLookup({ status: "idle", message: "" });
+            onRegistration?.(null);
+            if (next.length === 14 && isValidCnpj(next)) consult(next);
+          }} />
+        {lookup.status === "loading" && <LoaderCircle size={17} className="cnpj-spinner" aria-hidden="true" />}
+        {lookup.status === "error" && <button type="button" className="button secondary" disabled={disabled} onClick={() => consult(cnpj)}><Search size={15} />Consultar de novo</button>}
+      </span></label>
+      {nameField}
+    </div>
+    <div id="platform-cnpj-status" aria-live="polite">
+      {lookup.status === "loading" && <p className="muted">Consultando os dados do CNPJ…</p>}
+      {found && <p className="platform-found"><CheckCircle2 size={15} />{found.legalName}{found.address ? ` · ${found.address}` : ""}{found.registrationStatus ? ` · ${found.registrationStatus}` : ""}</p>}
+      {lookup.status === "error" && <p role="alert" className="error-message">{lookup.message} Preencha os dados manualmente.</p>}
+      {cnpj.length === 14 && !isValidCnpj(cnpj) && <p className="error-message">CNPJ inválido. Confira os dígitos.</p>}
+    </div>
+    <div className="form-grid">
+      <label className="field">Responsável / contato<input name="contactName" defaultValue={contract?.contactName ?? ""} maxLength={100} disabled={disabled} /></label>
+      <label className="field">E-mail<input name="contactEmail" type="email" defaultValue={contract?.contactEmail ?? ""} maxLength={200} disabled={disabled} /></label>
+      <label className="field">Telefone / WhatsApp<input name="contactPhone" defaultValue={contract?.contactPhone ?? ""} maxLength={40} disabled={disabled} /></label>
+    </div>
+    <h2>Contrato</h2>
+    <div className="form-grid">
+      <label className="field">Plano *<input name="plan" required defaultValue={contract?.plan ?? ""} maxLength={100} disabled={disabled} /></label>
+      <label className="field">Valor mensal (R$) *<input name="monthly" type="number" min="0" step="0.01" required
+        defaultValue={contract?.monthlyCents !== undefined ? (contract.monthlyCents / 100).toFixed(2) : ""} disabled={disabled} /></label>
+      <label className="field">Dia de vencimento *<input name="dueDay" type="number" min="1" max="31" required defaultValue={contract?.dueDay ?? 10} disabled={disabled} /></label>
+      <label className="field">Limite de usuários *<input name="userLimit" type="number" min="1" max="1000" required defaultValue={contract?.userLimit ?? 3} disabled={disabled} /></label>
+      <label className="field">Início do contrato *<input name="startDate" type="date" required defaultValue={contract?.startDate ?? localDay()} disabled={disabled} /></label>
+      <label className="field">Término (opcional)<input name="endDate" type="date" defaultValue={contract?.endDate ?? ""} disabled={disabled} /></label>
+      <label className="field platform-wide">Observações<textarea name="notes" rows={3} maxLength={2000} defaultValue={contract?.notes ?? ""} disabled={disabled} /></label>
+    </div>
   </div>;
 }
 
@@ -211,31 +271,11 @@ function PdfField({ current, value, onChange, onOpen, disabled }: {
 }
 
 function NewCompany({ onCancel, onCreated }: { onCancel: () => void; onCreated: (id: string) => Promise<void> }) {
-  const [cnpj, setCnpj] = useState("");
   const [registration, setRegistration] = useState<CompanyRegistration | null>(null);
-  const [lookup, setLookup] = useState<"idle" | "loading" | "error">("idle");
-  const [lookupError, setLookupError] = useState("");
   const [name, setName] = useState("");
   const [attachment, setAttachment] = useState<{ name: string; data: string } | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const formRef = useRef<HTMLFormElement>(null);
-  const consult = async () => {
-    setLookup("loading"); setLookupError("");
-    try {
-      const found = await lookupCompanyByCnpj(cnpj, AbortSignal.timeout(15000));
-      setRegistration(found);
-      setName(found.tradeName || found.legalName);
-      const form = formRef.current;
-      const fill = (field: string, value: string) => {
-        const input = form?.elements.namedItem(field);
-        if (input instanceof HTMLInputElement && !input.value) input.value = value;
-      };
-      fill("contactEmail", found.email);
-      fill("contactPhone", found.phone.split(" / ")[0] ?? "");
-      setLookup("idle");
-    } catch (cause) { setLookup("error"); setLookupError(errorMessage(cause)); }
-  };
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
@@ -245,8 +285,7 @@ function NewCompany({ onCancel, onCreated }: { onCancel: () => void; onCreated: 
       const companyName = name.trim();
       if (!companyName) throw new Error("Informe o nome da empresa.");
       const contract = contractInput(fields);
-      if (!contract.document && isValidCnpj(cnpj)) contract.document = normalizeCnpj(cnpj);
-      const profile: CompanyRegistration = registration ?? {
+      const profile: CompanyRegistration = registration && registration.cnpj === contract.document ? registration : {
         cnpj: contract.document, legalName: companyName, tradeName: companyName, registrationStatus: "", openingDate: "",
         address: "", phone: contract.contactPhone, email: contract.contactEmail, raw: {},
       };
@@ -264,25 +303,15 @@ function NewCompany({ onCancel, onCreated }: { onCancel: () => void; onCreated: 
       <div>
         <button className="text-button" onClick={onCancel}><ArrowLeft size={15} />Voltar às empresas</button>
         <h1>Nova empresa</h1>
-        <p>Cadastre a empresa cliente e o contrato. Depois crie o usuário Master dela.</p>
+        <p>Digite o CNPJ: os dados da empresa são preenchidos automaticamente. Depois complete o contrato e crie o usuário Master dela.</p>
       </div>
     </div>
-    <form ref={formRef} className="settings-section" onSubmit={submit}>
-      <h2>Empresa</h2>
+    <form className="settings-section" onSubmit={submit}>
       {error && <p role="alert" className="error-message">{error}</p>}
-      <div className="form-grid">
-        <label className="field">CNPJ (consulta automática)<span className="platform-inline">
-          <input value={formatCnpj(cnpj)} onChange={(event) => { setCnpj(normalizeCnpj(event.target.value).slice(0, 14)); setRegistration(null); }}
-            placeholder="00.000.000/0000-00" disabled={busy} />
-          <button type="button" className="button secondary" disabled={busy || !isValidCnpj(cnpj) || lookup === "loading"} onClick={() => void consult()}>
-            {lookup === "loading" ? <LoaderCircle size={15} className="cnpj-spinner" /> : <Search size={15} />}Consultar</button>
-        </span></label>
-        <label className="field">Nome da empresa *<input value={name} onChange={(event) => setName(event.target.value)} required maxLength={100} disabled={busy} /></label>
-      </div>
-      {registration && <p className="platform-found"><CheckCircle2 size={15} />{registration.legalName}{registration.address ? ` · ${registration.address}` : ""}</p>}
-      {lookup === "error" && <p role="alert" className="error-message">{lookupError} Você pode preencher os dados manualmente.</p>}
-      <h2>Contrato</h2>
-      <ContractFields contract={{ document: isValidCnpj(cnpj) ? normalizeCnpj(cnpj) : "" }} disabled={busy} key={registration?.cnpj ?? "manual"} />
+      <ContractFields disabled={busy} onRegistration={(found) => {
+        setRegistration(found);
+        if (found) setName(found.tradeName || found.legalName);
+      }} nameField={<label className="field">Nome da empresa *<input value={name} onChange={(event) => setName(event.target.value)} required maxLength={100} disabled={busy} /></label>} />
       <PdfField current={null} value={attachment} onChange={setAttachment} disabled={busy} />
       <div className="platform-actions">
         <button className="button primary" disabled={busy}><Building2 size={16} />{busy ? "Criando…" : "Criar empresa"}</button>
@@ -345,7 +374,6 @@ function CompanyDetail({ company, currentUserId, onBack, onChanged }: {
         return "Contrato salvo.";
       });
     }}>
-      <h2>Contrato</h2>
       <ContractFields contract={contract} disabled={busy} key={contract?.updatedAt ?? "novo"} />
       <PdfField current={contract?.attachmentName ?? null} value={attachment} onChange={setAttachment} onOpen={openPdf} disabled={busy} />
       <div className="platform-actions"><button className="button primary" disabled={busy}>{busy ? "Salvando…" : "Salvar contrato"}</button></div>

@@ -15,7 +15,7 @@ const session = { user, access_token: `${encode({ alg: "HS256", typ: "JWT" })}.$
 
 createServer(async (request, response) => {
   response.setHeader("Access-Control-Allow-Origin", "*");
-  response.setHeader("Access-Control-Allow-Headers", "authorization, apikey, content-type, x-client-info, x-supabase-api-version");
+  response.setHeader("Access-Control-Allow-Headers", "authorization, apikey, content-type, content-profile, accept-profile, x-client-info, x-supabase-api-version");
   response.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS");
   response.setHeader("Content-Type", "application/json");
   const path = new URL(request.url ?? "/", "http://127.0.0.1:5183").pathname;
@@ -32,6 +32,9 @@ createServer(async (request, response) => {
     } else if (path === "/fixture/requests") data = requests;
     else if (path === "/auth/v1/token") data = session;
     else if (path === "/auth/v1/user") data = user;
+    else if (path === "/rest/v1/rpc/platform_is_admin") data = role === "owner";
+    else if (path === "/rest/v1/rpc/platform_list_companies") data = [];
+    else if (path === "/rest/v1/rpc/company_access_status") data = "active";
     else if (path === "/rest/v1/company_memberships") data = { company_id: company, role };
     else if (path === "/rest/v1/company_data") {
       if (role === "technician") throw new Error("Technician must not fetch full document.");
