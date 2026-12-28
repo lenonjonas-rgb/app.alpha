@@ -47,7 +47,7 @@ beforeAll(async () => {
   `);
   for (const file of ["20261008010000_tenant_auth_and_company_data.sql", "20261009010000_android_technicians.sql",
     "20261009030000_user_levels.sql", "20261228010000_client_portal.sql", "20261229010000_equipment_number_public.sql",
-    "20261230010000_service_request_numbers.sql"])
+    "20261230010000_service_request_numbers.sql", "20261231010000_public_service_requests.sql"])
     await db.exec(await readFile(new URL(`../../supabase/migrations/${file}`, import.meta.url), "utf8"));
   await db.query("insert into auth.users values ($1,'owner@example.test')", [owner]);
   await db.query("insert into public.companies (id,name,created_by) values ($1,'Alpha Tec',$2)", [company, owner]);
@@ -141,5 +141,17 @@ describe("portal da academia e QR dos equipamentos", () => {
       response: "Técnico agendado", finishedAt: "2026-01-05T15:00:00+00:00" });
     expect(portal.requests.find((item) => item.id !== opened.id)?.finishedAt).toBeNull();
     await expect(db.query("select public.update_service_request($1,'Recusado',null,'')", [opened.id])).rejects.toThrow("restrito");
+
+    await as(null);
+    const visitor = await call<{ canOpenRequest: boolean; requests: Record<string, unknown>[] }>(
+      "select public.public_equipment($1,$2) as data", [company, ownEquipment.id]);
+    expect(visitor.canOpenRequest).toBe(false);
+    expect(visitor.requests.find((item) => item.id === opened.id)).toMatchObject({ number: 1, description: "Esteira parando sozinha",
+      status: "OS gerada", orderCode: ownOrder.code, finishedAt: "2026-01-05T15:00:00+00:00",
+      requesterName: null, response: null, orderId: null, clientId: "" });
+    expect(visitor.requests).toHaveLength(2);
+    expect(JSON.stringify(visitor)).not.toContain("Técnico agendado");
+    const foreignVisitor = await call<{ requests: object[] }>("select public.public_equipment($1,$2) as data", [company, foreignEquipment.id]);
+    expect(foreignVisitor.requests).toEqual([]);
   });
 });
