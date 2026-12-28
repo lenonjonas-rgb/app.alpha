@@ -2326,3 +2326,51 @@ td .record-link strong {
 .user-reset input {
   width: 130px;
 }
+.app-download {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 24px;
+  align-items: start;
+}
+.app-download-qr {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fafbfc;
+}
+.app-download-qr span {
+  display: grid;
+  width: 220px;
+  height: 220px;
+  place-items: center;
+  color: var(--muted);
+  font-size: 12px;
+}
+.app-download-qr small,
+.app-download-info small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.app-download-info {
+  display: grid;
+  gap: 12px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.app-download-info ol {
+  display: grid;
+  gap: 6px;
+  padding-left: 18px;
+}
+.app-download-info .button {
+  justify-self: start;
+}
+@media (max-width: 620px) {
+  .app-download {
+    grid-template-columns: 1fr;
+    justify-items: center;
+  }
+}

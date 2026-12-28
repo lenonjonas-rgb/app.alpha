@@ -35,6 +35,8 @@ createServer(async (request, response) => {
     else if (path === "/rest/v1/rpc/platform_is_admin") data = role === "owner";
     else if (path === "/rest/v1/rpc/platform_list_companies") data = [];
     else if (path === "/rest/v1/rpc/company_access_status") data = "active";
+    else if (path === "/rest/v1/rpc/company_modules")
+      data = (process.env.FIXTURE_MODULES ?? "operation,registry,finance,admin").split(",").filter(Boolean);
     else if (path === "/rest/v1/company_memberships") data = { company_id: company, role };
     else if (path === "/rest/v1/company_data") {
       if (role === "technician") throw new Error("Technician must not fetch full document.");

@@ -45,7 +45,7 @@ beforeAll(async () => {
     "20261009030000_user_levels.sql", "20261228010000_client_portal.sql", "20261229010000_equipment_number_public.sql",
     "20261230010000_service_request_numbers.sql", "20261231010000_public_service_requests.sql",
     "20270101010000_service_request_photos_public_report.sql", "20270102010000_notification_states.sql",
-    "20270103010000_platform_admin.sql"])
+    "20270103010000_platform_admin.sql", "20270104010000_company_modules.sql"])
     await db.exec(await readFile(new URL(`../../supabase/migrations/${file}`, import.meta.url), "utf8"));
   await db.query("insert into auth.users values ($1,'dono@example.test'),($2,'outro@example.test')", [platform, tenantOwner]);
   await db.query("insert into public.companies (id,name,created_by) values ($1,'Alpha Tec',$2)", [alpha, platform]);
@@ -144,5 +144,20 @@ describe("Painel da plataforma", () => {
     expect(await call<string>("select public.company_access_status() as data")).toBe("active");
     await db.query("select public.platform_set_user_role($1,'admin')", [tenantOwner]);
     await expect(db.query("select public.platform_set_user_role($1,'admin')", [platform])).rejects.toThrow("própria conta");
+  });
+
+  it("libera módulos por contrato, preservando-os quando o contrato é salvo sem a lista", async () => {
+    await as(tenantOwner);
+    expect(await call<string[]>("select public.company_modules() as data")).toEqual(["operation", "registry", "finance", "admin"]);
+    await as(platform);
+    await db.query("select public.platform_save_contract($1,$2)", [tenant, JSON.stringify({ ...contract, modules: ["registry", "operation", "operation"] })]);
+    await db.query("select public.platform_save_contract($1,$2)", [tenant, JSON.stringify({ ...contract, plan: "Outro" })]);
+    const list = await call<{ id: string; contract: { modules: string[] } | null }[]>("select public.platform_list_companies() as data");
+    expect(list.find((item) => item.id === tenant)!.contract!.modules).toEqual(["operation", "registry"]);
+    await expect(db.query("select public.platform_save_contract($1,$2)", [tenant, JSON.stringify({ ...contract, modules: ["Financeiro!"] })])).rejects.toThrow();
+    await as(tenantOwner);
+    expect(await call<string[]>("select public.company_modules() as data")).toEqual(["operation", "registry"]);
+    await as(null);
+    await expect(db.query("select public.company_modules()")).rejects.toThrow("permission denied");
   });
 });

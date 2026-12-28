@@ -16,6 +16,7 @@ import {
   platformCompaniesSchema, readPdf, usersOverLimit,
 } from "./platform";
 import type { CompanyUser, ContractInput, ContractStatus, PlatformCompany } from "./platform";
+import { allModuleIds, moduleLabels, systemModules } from "./modules";
 import "./App.css";
 import "./CloudAccess.css";
 import "./PlatformPanel.css";
@@ -148,20 +149,21 @@ function PlatformHome({ currentUserId }: { currentUserId: string }) {
       <button className="button secondary" onClick={() => void refresh()} disabled={loading}><RefreshCw size={15} />Atualizar</button>
     </div>
     {loading && !companies.length ? <p role="status">Carregando empresas…</p> : <div className="table-wrap platform-table"><table>
-      <thead><tr><th>Empresa</th><th>CNPJ</th><th>Plano</th><th>Situação</th><th>Usuários</th><th>Mensalidade</th><th>Vencimento</th></tr></thead>
+      <thead><tr><th>Empresa</th><th>CNPJ</th><th>Plano</th><th>Módulos</th><th>Situação</th><th>Usuários</th><th>Mensalidade</th><th>Vencimento</th></tr></thead>
       <tbody>
         {filtered.map((item) => <tr key={item.id} tabIndex={0} onClick={() => open(item.id)}
           onKeyDown={(event) => { if (event.key === "Enter") open(item.id); }}>
           <td><strong>{item.name}</strong>{item.contract?.contactName && <small>{item.contract.contactName}</small>}</td>
           <td>{item.contract?.document ? formatCnpj(item.contract.document) : "—"}</td>
           <td>{item.contract?.plan ?? <span className="muted">Sem contrato</span>}</td>
+          <td>{item.contract ? moduleLabels(item.contract.modules) : "Todos"}</td>
           <td>{item.contract ? <span className={`badge ${statusBadge[item.contract.status]}`}>{contractStatusLabels[item.contract.status]}</span> : "—"}</td>
           <td className={usersOverLimit(item) ? "platform-full" : undefined}>{item.users}{item.contract ? ` / ${item.contract.userLimit}` : ""}
             {item.clientUsers > 0 && <small>+{item.clientUsers} academia(s)</small>}</td>
           <td>{item.contract ? currency(item.contract.monthlyCents) : "—"}</td>
           <td>{item.contract ? `Dia ${item.contract.dueDay}` : "—"}</td>
         </tr>)}
-        {!filtered.length && <tr><td colSpan={7} className="muted">Nenhuma empresa encontrada.</td></tr>}
+        {!filtered.length && <tr><td colSpan={8} className="muted">Nenhuma empresa encontrada.</td></tr>}
       </tbody>
     </table></div>}
   </>;
@@ -240,6 +242,15 @@ function ContractFields({ contract, disabled, nameField, onRegistration }: {
       <label className="field">Início do contrato *<input name="startDate" type="date" required defaultValue={contract?.startDate ?? localDay()} disabled={disabled} /></label>
       <label className="field">Término (opcional)<input name="endDate" type="date" defaultValue={contract?.endDate ?? ""} disabled={disabled} /></label>
       <label className="field platform-wide">Observações<textarea name="notes" rows={3} maxLength={2000} defaultValue={contract?.notes ?? ""} disabled={disabled} /></label>
+    </div>
+    <h2>Módulos liberados</h2>
+    <p className="muted">A empresa só vê no menu os módulos marcados. Configurações fica sempre disponível.</p>
+    <div className="platform-modules">
+      {systemModules.map((module) => <label key={module.id} className="platform-module">
+        <input type="checkbox" name="modules" value={module.id} disabled={disabled}
+          defaultChecked={(contract?.modules ?? allModuleIds).includes(module.id)} />
+        <span><strong>{module.label}</strong><small>{module.description}</small></span>
+      </label>)}
     </div>
   </div>;
 }

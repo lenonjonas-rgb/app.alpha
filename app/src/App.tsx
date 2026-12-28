@@ -106,6 +106,8 @@ import { ClientEquipment } from "./ClientEquipment";
 import { maintenanceVisitAlerts } from "./maintenanceContracts";
 import { apkViewKey, quoteApprovalActor, roleLabels, switchPortalUrl } from "./userAccess";
 import type { CompanyRole } from "./userAccess";
+import { navigationAllowed } from "./modules";
+import { AppDownload } from "./AppDownload";
 import { formatCnpj, isValidCnpj, lookupCompanyByCnpj, normalizeCnpj } from "./cnpj";
 import type { CompanyRegistration } from "./cnpj";
 import { financeTabFromHash } from "./financeTabs";
@@ -450,7 +452,14 @@ export default function App() {
     pendingEditorCleanup.current = null;
   }, [cloud.saveVersion]);
   const notificationState = useNotificationStates({ cloud: cloud.enabled, companyId: cloud.enabled ? cloud.companyId : null, userId: cloud.userId });
-  const canSeeRequests = cloud.enabled && !!cloud.userId && (cloud.role === "owner" || cloud.role === "admin");
+  const canSeeRequests = cloud.enabled && !!cloud.userId && (cloud.role === "owner" || cloud.role === "admin")
+    && cloud.modules.includes("operation");
+  const allowedNavigation = visibleNavigation.filter((item) => navigationAllowed(item, cloud.modules));
+  const homeView = allowedNavigation[0]?.id ?? "settings";
+  const viewAllowed = navigationAllowed(navigation.find((item) => item.id === view)!, cloud.modules);
+  useEffect(() => {
+    if (!viewAllowed) location.hash = homeView;
+  }, [viewAllowed, homeView]);
   const [platformAdmin, setPlatformAdmin] = useState(false);
   useEffect(() => {
     const client = supabase;
@@ -913,7 +922,7 @@ export default function App() {
         <button
           className="brand-button"
           aria-label="Alpha Tec, abrir agenda"
-          onClick={() => navigate("agenda")}
+          onClick={() => navigate(homeView)}
         >
           <Brand data={database} />
         </button>
@@ -922,7 +931,7 @@ export default function App() {
           {database.settings.company}
           <small>Assistência técnica</small>
         </div>
-        <GroupedNavigation key={view} items={visibleNavigation} value={view}
+        <GroupedNavigation key={view} items={allowedNavigation} value={view}
           onNavigate={navigate} orderCount={activeOrders.length} />
         <div className="sidebar-bottom">
           <div className="local-status">
@@ -1002,6 +1011,7 @@ export default function App() {
                 year: "numeric",
               })}
             </span>
+            {!Capacitor.isNativePlatform() && <AppDownload />}
             <NotificationBell notifications={notifications} states={notificationState.states} error={notificationState.error}
               onDismissError={notificationState.dismissError} onOpen={openNotification} onMarkRead={notificationState.markRead}
               onMarkUnread={notificationState.markUnread} onDismiss={notificationState.dismiss} />

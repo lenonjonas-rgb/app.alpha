@@ -9,7 +9,8 @@ import {
   validateDatabase,
 } from "./domain";
 import type { Database, Quote } from "./domain";
-import { assertCompanyAccess } from "./platform";
+import { assertCompanyAccess, loadCompanyModules } from "./platform";
+import { allModuleIds } from "./modules";
 import {
   cloudConfigurationError,
   cloudEnabled,
@@ -145,6 +146,7 @@ export function useDatabase() {
   );
   const [user, setUser] = useState<User | null>(null);
   const [role, setRole] = useState<CompanyRole | null>(null);
+  const [modules, setModules] = useState<string[]>(allModuleIds);
   const [companyScope, setCompanyScope] = useState("");
   const [cloudMode, setCloudMode] = useState<CloudScreenMode>(
     cloudEnabled ? (supabase ? "loading" : "configuration") : "login",
@@ -217,14 +219,17 @@ export function useDatabase() {
       void removeCompanyCache(userId);
       throw new Error("Nível sem acesso ao painel. Solicite ao Master o ajuste do seu usuário.");
     }
+    let companyModules: string[];
     try {
       await assertCompanyAccess(supabase);
+      companyModules = await loadCompanyModules(supabase);
     } catch (error) {
       void removeCompanyCache(userId);
       throw error;
     }
     if (activeUserId.current !== userId || loadId !== loadSequence.current)
       return false;
+    setModules(companyModules);
     companyId.current = membership.data.company_id;
     setCompanyScope(membership.data.company_id);
     const cache = bypassCache ? null : await readCompanyCache(userId);
@@ -537,6 +542,7 @@ export function useDatabase() {
       email: displayLogin(user?.email ?? ""),
       userId: user?.id ?? null,
       role,
+      modules: cloudEnabled ? modules : allModuleIds,
       companyId: companyScope || null,
       busy: cloudBusy,
       syncState: cloudSyncState,

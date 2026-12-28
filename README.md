@@ -323,7 +323,8 @@ O portal tecnico recebe os orcamentos vinculados as OS visiveis, mas nao recebe 
 Para comercializar o sistema, o **administrador da plataforma** acessa `https://app.alphagestao.app.br/?plataforma=1` (ou o icone de escudo ao lado da engrenagem, visivel so para ele). So ele:
 
 - cadastra empresas clientes (CNPJ com consulta automatica ou nome manual) com o contrato: plano, valor mensal, dia de vencimento, inicio/termino, **limite de usuarios**, contato, observacoes e PDF do contrato assinado (ate 2 MB);
-- ve a lista com situacao, usuarios em uso / liberados e receita mensal das empresas ativas;
+- ve a lista com situacao, modulos, usuarios em uso / liberados e receita mensal das empresas ativas;
+- libera **modulos** por contrato (Operacao, Cadastros, Financeiro e Administracao/Relatorios). A empresa so ve no menu os modulos liberados; **Configuracoes** fica sempre disponivel. Novos modulos entram no catalogo `app/src/modules.ts` e passam a aparecer como opcao no contrato (migration `20270104010000_company_modules.sql`, RPC `company_modules`; contratos antigos e empresas sem contrato recebem todos os modulos). A liberacao controla o menu do painel; nao e uma barreira de dados no servidor;
 - cria e exclui usuarios da equipe (Master, Administrativo, Tecnico) de qualquer empresa, altera niveis e redefine senhas. Usuarios das academias sao criados pelo Master de cada empresa e **nao contam** no limite;
 - altera a situacao do contrato: **Suspenso** ou **Cancelado** bloqueia o login de todos os usuarios da empresa (equipe e academias, via bloqueio no Supabase Auth e verificacao `company_access_status` no painel, portal tecnico, APK e portal da academia; tokens ja emitidos podem durar ate 1 hora). **Ativo** libera novamente.
 
@@ -395,7 +396,7 @@ npm --prefix app run android:package
 
 Saida: `app\android\app\build\outputs\apk\debug\app-debug.apk`.
 
-O comando `android:package` copia o APK e seu SHA256 para `app\public\downloads`, permitindo baixar pelo endereco `/downloads/alpha-tec-tecnicos-debug.apk` depois do deploy Vercel. O empacotamento Android exclui a pasta de downloads e arquivos `.apk` dos assets, evitando embutir o download dentro do proprio APK em recompilacoes.
+O comando `android:package` copia o APK e seu SHA256 para `app\public\downloads`, permitindo baixar pelo endereco `/downloads/alpha-tec-tecnicos-debug.apk` depois do deploy Vercel. No painel (navegador), o icone de celular no topo abre um QR code e o botao **Baixar APK** para esse mesmo arquivo. O empacotamento Android exclui a pasta de downloads e arquivos `.apk` dos assets, evitando embutir o download dentro do proprio APK em recompilacoes.
 
 Esse e um **APK de teste, assinado com chave debug**, nao uma release pronta para a Play Store. Transfira ao Android e autorize a instalacao dessa origem. Ao registrar entrada/saida, permita localizacao precisa e confirme que o GPS esta ligado. Para distribuicao definitiva e necessario configurar uma chave release privada e protegida; arquivos de chave sao ignorados pelo Git.
 

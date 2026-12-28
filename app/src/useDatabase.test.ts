@@ -68,7 +68,10 @@ vi.mock("./supabase", () => ({
 }));
 import { errorMessage, useDatabase } from "./useDatabase";
 
-const access = vi.hoisted(() => ({ assertCompanyAccess: vi.fn(async () => {}) }));
+const access = vi.hoisted(() => ({
+  assertCompanyAccess: vi.fn(async () => {}),
+  loadCompanyModules: vi.fn(async () => ["operation", "registry", "finance", "admin"]),
+}));
 vi.mock("./platform", () => access);
 
 const companyCache = vi.hoisted(() => new Map<string, unknown>());

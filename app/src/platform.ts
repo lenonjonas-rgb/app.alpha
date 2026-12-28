@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "./supabase";
 import { companyRoles } from "./userAccess";
+import { allModuleIds, systemModules } from "./modules";
 
 export const contractStatuses = ["active", "suspended", "cancelled"] as const;
 export type ContractStatus = (typeof contractStatuses)[number];
@@ -14,7 +15,7 @@ export const contractSchema = z.object({
   plan: z.string(), monthlyCents: z.coerce.number(), dueDay: z.coerce.number(),
   startDate: z.string(), endDate: z.string().nullable(), userLimit: z.coerce.number(),
   status: z.enum(contractStatuses), notes: z.string(), attachmentName: z.string().nullable(),
-  updatedAt: z.string(),
+  updatedAt: z.string(), modules: z.array(z.string()).default(allModuleIds),
 });
 export type CompanyContract = z.infer<typeof contractSchema>;
 
@@ -51,10 +52,13 @@ export function contractInput(fields: FormData): ContractInput {
   if (!Number.isInteger(userLimit) || userLimit < 1 || userLimit > 1000) throw new Error("O limite de usuários deve ser de 1 a 1000.");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)) throw new Error("Informe a data de início do contrato.");
   if (endDate && endDate < startDate) throw new Error("A data de término não pode ser anterior ao início.");
+  const known = new Set<string>(systemModules.map((module) => module.id));
+  const modules = fields.getAll("modules").map(String).filter((module) => known.has(module));
+  if (!modules.length) throw new Error("Libere pelo menos um módulo do sistema.");
   return {
     document: text("document").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 20), contactName: text("contactName"),
     contactEmail: text("contactEmail"), contactPhone: text("contactPhone"), plan: text("plan"),
-    monthlyCents: Math.round(monthly * 100), dueDay, startDate, endDate, userLimit, notes: text("notes"),
+    monthlyCents: Math.round(monthly * 100), dueDay, startDate, endDate, userLimit, notes: text("notes"), modules,
   };
 }
 
@@ -80,6 +84,13 @@ export async function assertCompanyAccess(client: SupabaseClient): Promise<void>
   if (result.error) throw result.error;
   if (result.data === "suspended") throw new Error("Acesso da empresa suspenso. Fale com o administrador da plataforma.");
   if (result.data === "cancelled") throw new Error("Contrato da empresa cancelado. Fale com o administrador da plataforma.");
+}
+
+/** Módulos liberados no contrato da empresa do usuário logado. */
+export async function loadCompanyModules(client: SupabaseClient): Promise<string[]> {
+  const result = await client.rpc("company_modules");
+  if (result.error) throw result.error;
+  return z.array(z.string()).parse(result.data);
 }
 
 /** Chama a função manage-users e devolve a mensagem de erro do servidor quando houver. */
