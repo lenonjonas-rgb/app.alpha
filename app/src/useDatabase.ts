@@ -5,12 +5,11 @@ import { z } from "zod";
 import {
   databaseSchema,
   demoDatabase,
-  emptyDatabase,
   STORAGE_KEY,
   validateDatabase,
 } from "./domain";
 import type { Database, Quote } from "./domain";
-import type { CompanyRegistration } from "./cnpj";
+import { assertCompanyAccess } from "./platform";
 import {
   cloudConfigurationError,
   cloudEnabled,
@@ -198,14 +197,14 @@ export function useDatabase() {
       return false;
     if (membership.error) throw membership.error;
     if (!membership.data) {
-      companyId.current = null;
-      setCompanyScope("");
-      revision.current = null;
-      current.current = null;
-      setCloudError("");
-      setCloudMode("create-company");
-      setState({ data: null, error: "", loading: false });
-      return false;
+      const admin = await supabase.rpc("platform_is_admin");
+      if (activeUserId.current !== userId || loadId !== loadSequence.current)
+        return false;
+      if (!admin.error && admin.data === true) {
+        location.replace(`${location.pathname}?plataforma=1`);
+        return false;
+      }
+      throw new Error("Conta sem empresa vinculada. Fale com o administrador da plataforma.");
     }
     const memberRole = z.enum(companyRoles).parse(membership.data.role);
     setRole(memberRole);
@@ -218,6 +217,14 @@ export function useDatabase() {
       void removeCompanyCache(userId);
       throw new Error("Nível sem acesso ao painel. Solicite ao Master o ajuste do seu usuário.");
     }
+    try {
+      await assertCompanyAccess(supabase);
+    } catch (error) {
+      void removeCompanyCache(userId);
+      throw error;
+    }
+    if (activeUserId.current !== userId || loadId !== loadSequence.current)
+      return false;
     companyId.current = membership.data.company_id;
     setCompanyScope(membership.data.company_id);
     const cache = bypassCache ? null : await readCompanyCache(userId);
@@ -375,30 +382,6 @@ export function useDatabase() {
       setCloudBusy(false);
     }
   }, []);
-
-  const createCompany = useCallback(
-    async (registration: CompanyRegistration) => {
-      if (!supabase || !user?.email) return;
-      setCloudBusy(true);
-      setCloudError("");
-      try {
-        const companyName =
-          registration.tradeName || registration.legalName;
-        const payload = emptyDatabase(companyName, user.email, registration);
-        const result = await supabase.rpc("create_company_for_current_user", {
-          p_company_name: companyName,
-          p_payload: payload,
-        });
-        if (result.error) throw result.error;
-        await loadCompany(user.id);
-      } catch (error) {
-        setCloudError(errorMessage(error));
-      } finally {
-        setCloudBusy(false);
-      }
-    },
-    [loadCompany, user],
-  );
 
   const signOut = useCallback(async () => {
     if (!supabase) return;
@@ -566,7 +549,6 @@ export function useDatabase() {
         : "local",
       error: cloudError,
       signIn,
-      createCompany,
       signOut,
       retry,
       dismissError: () => setCloudError(""),

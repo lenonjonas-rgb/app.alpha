@@ -5,7 +5,10 @@ import { authPassword as serverAuthPassword, firstNameBase, manageUsersHandler }
 const master = "00000000-0000-4000-8000-000000000001";
 const user = "00000000-0000-4000-8000-000000000002";
 const requestId = "00000000-0000-4000-8000-000000000003";
-const fields = { name: "João Silva", role: "technician", password: "4821", requestId };
+const company = "00000000-0000-4000-8000-000000000009";
+const fields = { name: "João Silva", role: "technician", password: "4821", requestId, companyId: company };
+const platform = () => reply({ platformAdmin: true, ownerCompany: null });
+const companyMaster = () => reply({ platformAdmin: false, ownerCompany: company });
 const request = (body: object = fields, token = "caller-token") => new Request("https://example.test", {
   method: "POST", headers: token ? { Authorization: `Bearer ${token}` } : {}, body: JSON.stringify(body),
 });
@@ -72,18 +75,24 @@ describe("Logins e criação de usuários", () => {
     await signInWithPin(signIn, "a@b.c", "senha-antiga");
     expect(signIn.mock.calls.map(([credentials]) => credentials.password)).toEqual(["senha-antiga"]);
   });
-  it("valida nível e senha, incluindo tentativa de criar Master", async () => {
-    for (const invalid of [{ ...fields, role: "owner" }, { ...fields, password: "123" }, { ...fields, password: "12a4" },
-      { ...fields, password: "uma-senha-segura-123" }, { ...fields, requestId: "invalid" },
-      { ...fields, role: "client" }, { ...fields, clientId: "academia-1" }]) {
-      const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(reply({ id: master })).mockResolvedValueOnce(reply([]));
+  it("valida nível e senha; equipe só pela plataforma e academia só pelo Master da empresa", async () => {
+    const academy = { name: "João Silva", role: "client", clientId: "academia-1", password: "4821", requestId };
+    for (const [invalid, context] of [[{ ...fields, role: "manager" }, platform], [{ ...fields, password: "123" }, platform],
+      [{ ...fields, password: "12a4" }, platform], [{ ...fields, password: "uma-senha-segura-123" }, platform],
+      [{ ...fields, requestId: "invalid" }, platform], [{ ...fields, role: "client" }, platform],
+      [{ ...fields, clientId: "academia-1" }, platform], [{ ...fields, companyId: "x" }, platform],
+      [{ ...academy, role: "technician", clientId: undefined }, companyMaster], [{ ...academy, clientId: undefined }, companyMaster]] as const) {
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(reply({ id: master })).mockResolvedValueOnce(context());
       expect((await manageUsersHandler(env, fetcher)(request(invalid))).status).toBe(400);
       expect(fetcher).toHaveBeenCalledTimes(2);
     }
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(reply({ id: master })).mockResolvedValueOnce(companyMaster());
+    expect((await manageUsersHandler(env, fetcher)(request({ ...fields, role: "owner" }))).status).toBe(403);
+    expect(fetcher).toHaveBeenCalledTimes(2);
   });
   it("cria Auth somente no servidor, confirma membership e não retorna a senha", async () => {
     const fetcher = vi.fn<typeof fetch>()
-      .mockResolvedValueOnce(reply({ id: master })).mockResolvedValueOnce(reply([]))
+      .mockResolvedValueOnce(reply({ id: master })).mockResolvedValueOnce(platform())
       .mockResolvedValueOnce(reply({ username: "joao2.aupha", userId: null }))
       .mockResolvedValueOnce(reply({ id: user }))
       .mockResolvedValueOnce(reply({ username: "joao2.aupha", userId: user }));
@@ -94,32 +103,35 @@ describe("Logins e criação de usuários", () => {
       password: authPassword("4821") });
     expect(fetcher.mock.calls[3][1]?.headers).toMatchObject({ Authorization: "Bearer server-only-key" });
     expect(JSON.parse(String(fetcher.mock.calls[2][1]?.body))).not.toHaveProperty("p_client_id");
+    expect(JSON.parse(String(fetcher.mock.calls[2][1]?.body))).toMatchObject({ p_company: company, p_role: "technician" });
   });
   it("cria o usuário da academia enviando o cliente vinculado", async () => {
     const fetcher = vi.fn<typeof fetch>()
-      .mockResolvedValueOnce(reply({ id: master })).mockResolvedValueOnce(reply([]))
+      .mockResolvedValueOnce(reply({ id: master })).mockResolvedValueOnce(companyMaster())
       .mockResolvedValueOnce(reply({ username: "joao.aupha", userId: null }))
       .mockResolvedValueOnce(reply({ id: user }))
       .mockResolvedValueOnce(reply({ username: "joao.aupha", userId: user }));
-    const result = await manageUsersHandler(env, fetcher)(request({ ...fields, role: "client", clientId: " academia-1 " }));
+    const { companyId: _ignored, ...academy } = fields;
+    const result = await manageUsersHandler(env, fetcher)(request({ ...academy, role: "client", clientId: " academia-1 " }));
     expect(result.status).toBe(201);
     expect(JSON.parse(String(fetcher.mock.calls[2][1]?.body))).toMatchObject({ p_role: "client", p_client_id: "academia-1" });
+    expect(JSON.parse(String(fetcher.mock.calls[2][1]?.body))).not.toHaveProperty("p_company");
   });
   it("repetição de operação concluída não cria duas contas", async () => {
-    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(reply({ id: master })).mockResolvedValueOnce(reply([]))
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(reply({ id: master })).mockResolvedValueOnce(platform())
       .mockResolvedValueOnce(reply({ username: "joao.aupha", userId: user }));
     expect((await manageUsersHandler(env, fetcher)(request())).status).toBe(200);
     expect(fetcher).toHaveBeenCalledTimes(3);
   });
   it("confirma commit incerto antes de remover Auth", async () => {
-    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(reply({ id: master })).mockResolvedValueOnce(reply([]))
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(reply({ id: master })).mockResolvedValueOnce(platform())
       .mockResolvedValueOnce(reply({ username: "joao.aupha", userId: null })).mockResolvedValueOnce(reply({ id: user }))
       .mockRejectedValueOnce(new Error("Network error")).mockResolvedValueOnce(reply({ username: "joao.aupha", userId: user }));
     expect((await manageUsersHandler(env, fetcher)(request())).status).toBe(200);
     expect(fetcher.mock.calls.some((call) => call[1]?.method === "DELETE")).toBe(false);
   });
   it("remove criação parcial e expõe falha de cleanup sem sucesso falso", async () => {
-    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(reply({ id: master })).mockResolvedValueOnce(reply([]))
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(reply({ id: master })).mockResolvedValueOnce(platform())
       .mockResolvedValueOnce(reply({ username: "joao.aupha", userId: null })).mockResolvedValueOnce(reply({ id: user }))
       .mockResolvedValueOnce(reply({ message: "Membership failed" }, 400))
       .mockResolvedValueOnce(reply({ message: "Pending" }, 400))
@@ -128,5 +140,37 @@ describe("Logins e criação de usuários", () => {
     expect(result.status).toBe(502);
     expect((await result.json()).error).toContain("Master deve conferir");
     expect(fetcher.mock.calls[6][1]?.method).toBe("DELETE");
+  });
+  it("exclui pelo RPC autorizado antes de remover a conta e bloqueia o login quando a exclusão falha", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(reply({ id: master })).mockResolvedValueOnce(platform())
+      .mockResolvedValueOnce(reply(null)).mockResolvedValueOnce(reply({ message: "Database error deleting user" }, 500))
+      .mockResolvedValueOnce(reply({ id: user }));
+    const result = await manageUsersHandler(env, fetcher)(request({ action: "delete", userId: user }));
+    expect(await result.json()).toEqual({ removed: true, blocked: true });
+    expect(fetcher.mock.calls[2][0]).toContain("/rpc/remove_company_user");
+    expect(fetcher.mock.calls[3][1]?.method).toBe("DELETE");
+    expect(JSON.parse(String(fetcher.mock.calls[4][1]?.body))).toEqual({ ban_duration: "876000h" });
+    const denied = vi.fn<typeof fetch>().mockResolvedValueOnce(reply({ id: master })).mockResolvedValueOnce(companyMaster())
+      .mockResolvedValueOnce(reply({ message: "Somente o administrador da plataforma pode alterar este usuário." }, 403));
+    expect((await manageUsersHandler(env, denied)(request({ action: "delete", userId: user }))).status).toBe(403);
+    expect(denied).toHaveBeenCalledTimes(3);
+  });
+  it("redefine senha com o PIN convertido somente após autorização", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(reply({ id: master })).mockResolvedValueOnce(platform())
+      .mockResolvedValueOnce(reply(null)).mockResolvedValueOnce(reply({ id: user }));
+    expect((await manageUsersHandler(env, fetcher)(request({ action: "reset_password", userId: user, password: "9876" }))).status).toBe(200);
+    expect(fetcher.mock.calls[2][0]).toContain("/rpc/check_company_user_change");
+    expect(JSON.parse(String(fetcher.mock.calls[3][1]?.body))).toEqual({ password: authPassword("9876") });
+  });
+  it("suspende a empresa bloqueando cada login e só aceita a plataforma", async () => {
+    const other = "00000000-0000-4000-8000-000000000004";
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(reply({ id: master })).mockResolvedValueOnce(platform())
+      .mockResolvedValueOnce(reply([user, other])).mockResolvedValueOnce(reply({})).mockResolvedValueOnce(reply({}, 500));
+    const result = await manageUsersHandler(env, fetcher)(request({ action: "set_status", companyId: company, status: "suspended" }));
+    expect(result.status).toBe(502);
+    expect(JSON.parse(String(fetcher.mock.calls[3][1]?.body))).toEqual({ ban_duration: "876000h" });
+    const denied = vi.fn<typeof fetch>().mockResolvedValueOnce(reply({ id: master })).mockResolvedValueOnce(companyMaster());
+    expect((await manageUsersHandler(env, denied)(request({ action: "set_status", companyId: company, status: "active" }))).status).toBe(403);
+    expect(denied).toHaveBeenCalledTimes(2);
   });
 });

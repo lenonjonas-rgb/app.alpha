@@ -11,6 +11,7 @@ import type { PickedPhoto } from "./ServiceRequestList";
 import { supabase } from "./supabase";
 import { equipmentPageUrl } from "./userAccess";
 import { errorMessage } from "./useDatabase";
+import { assertCompanyAccess } from "./platform";
 
 export default function ClientPortal() {
   const { ready, session } = usePortalSession();
@@ -33,6 +34,7 @@ export default function ClientPortal() {
       if (result.error.code === "42501") { location.replace(location.pathname); return; }
       throw result.error;
     }
+    await assertCompanyAccess(supabase);
     setData(clientPortalSchema.parse(result.data));
   }, []);
 

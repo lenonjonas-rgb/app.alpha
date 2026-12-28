@@ -1,0 +1,157 @@
+.platform-shell {
+  min-height: 100vh;
+  background: var(--page, #f5f6f8);
+}
+.platform-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 32px;
+  background: #202226;
+  color: #fff;
+}
+.platform-brand strong {
+  font-family: "Barlow Condensed", sans-serif;
+  font-size: 22px;
+  letter-spacing: 0.5px;
+}
+.platform-brand strong span {
+  color: var(--red);
+}
+.platform-brand small {
+  display: block;
+  font-size: 10px;
+  color: #b8bcc3;
+}
+.platform-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.platform-user {
+  font-size: 12px;
+  color: #d6d9de;
+}
+.platform-metrics {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.platform-toolbar {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.platform-search {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  background: #fff;
+  border: 1px solid #dfe1e4;
+  border-radius: 5px;
+  color: #8c9097;
+}
+.platform-search input {
+  flex: 1;
+  border: 0;
+  outline: 0;
+  min-height: 37px;
+  background: transparent;
+}
+.platform-table tbody tr {
+  cursor: pointer;
+}
+.platform-table tbody tr:hover {
+  background: #fafbfc;
+}
+.platform-table td small,
+.platform-shell td small {
+  display: block;
+  color: var(--muted);
+  font-size: 10px;
+}
+.platform-full {
+  color: #b12d36;
+  font-weight: 600;
+}
+.platform-inline {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.platform-inline input,
+.platform-inline select {
+  flex: 1;
+  min-width: 140px;
+}
+.platform-wide {
+  grid-column: 1 / -1;
+}
+.platform-pdf {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 16px 0;
+  padding: 12px 14px;
+  border: 1px dashed #cfd3d8;
+  border-radius: 6px;
+  background: #fafbfc;
+}
+.platform-pdf > div {
+  flex: 1;
+  min-width: 180px;
+}
+.platform-pdf strong,
+.platform-pdf span {
+  display: block;
+  font-size: 12px;
+}
+.platform-pdf span {
+  color: var(--muted);
+}
+.platform-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 16px;
+}
+.platform-found {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--green);
+  font-size: 12px;
+  margin: 8px 0 16px;
+}
+.platform-message {
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  border-radius: 5px;
+  background: #eaf5f0;
+  color: #1d6b48;
+  font-size: 12px;
+}
+.platform-row-actions {
+  text-align: right;
+  white-space: nowrap;
+}
+.platform-row-actions .icon-button.danger:hover:not(:disabled) {
+  color: #b12d36;
+}
+.platform-login {
+  max-width: 420px;
+}
+@media (max-width: 760px) {
+  .platform-topbar {
+    padding: 12px 16px;
+  }
+  .platform-metrics {
+    grid-template-columns: 1fr;
+  }
+  .platform-toolbar {
+    flex-direction: column;
+  }
+}

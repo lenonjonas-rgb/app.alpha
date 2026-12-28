@@ -9,6 +9,7 @@ import { supabase } from "./supabase";
 import { activityTotals, allowedActivities, currency, displayDate, getOrderDetails, localDay, orderDetailsSchema, orderPending, orderServiceAddress, orderValues, shiftDay, validateOrderDetails } from "./domain";
 import type { Activity, Order, OrderDetails } from "./domain";
 import { errorMessage } from "./useDatabase";
+import { assertCompanyAccess } from "./platform";
 import { captureLocation, durationText, mobileSnapshotSchema, openRoute, prepareAttachment, shareAttachment, technicianAgendaOrders } from "./mobile";
 import type { MobileSnapshot, TechnicianAgendaFilter } from "./mobile";
 import "./TechnicianApp.css";
@@ -82,12 +83,19 @@ export default function TechnicianApp() {
     let alive = true;
     void client.from("company_memberships").select("role").eq("user_id", userId)
       .order("created_at", { ascending: true }).limit(1).maybeSingle()
-      .then(({ data }) => {
+      .then(async ({ data }) => {
         if (!alive) return;
         if (data?.role === "client") {
           location.replace(`${location.pathname}?cliente=1`);
           return;
         }
+        try { await assertCompanyAccess(client); } catch (cause) {
+          if (!alive) return;
+          window.alert(errorMessage(cause));
+          await client.auth.signOut({ scope: "local" });
+          return;
+        }
+        if (!alive) return;
         const master = data?.role === "owner";
         setIsMaster(master);
         if (master && Capacitor.isNativePlatform() && masterOpensPanel("owner", localStorage.getItem(apkViewKey)))

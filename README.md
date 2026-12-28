@@ -305,18 +305,39 @@ O portal tecnico recebe os orcamentos vinculados as OS visiveis, mas nao recebe 
 
 1. Depois da migracao inicial, aplique `supabase/migrations/20261009010000_android_technicians.sql`, `supabase/migrations/20261009020000_technician_link_validation.sql` e `supabase/migrations/20261009030000_user_levels.sql`, nessa ordem. As migracoes incluem transacoes para nao deixar uma aplicacao parcial.
 2. Publique a Edge Function `manage-users` do Supabase, conforme a secao de usuarios abaixo. O frontend nunca usa `service_role`.
-3. No painel Alpha Tec, como Master, abra **Configuracoes > Usuarios e niveis**, informe nome, nivel Tecnico e senha inicial, e selecione **Criar usuario**. Contas Auth antigas ainda podem ser vinculadas na opcao **Vincular conta ja existente no Supabase**.
+3. No **Painel da plataforma** (`/?plataforma=1`), abra a empresa e crie o usuario com nivel Tecnico e senha inicial (veja **Painel da plataforma** abaixo).
 4. Ao criar ou editar uma OS, selecione a conta no campo **Tecnico**. Tarefas antigas com apenas nome em texto devem ser editadas para vincular uma conta; nao sao atribuidas automaticamente por coincidencia de nome.
 5. Ao converter orcamento em OS, o editor abre para selecionar a conta e ajustar a agenda. Replicas de tarefas conservam a atribuicao.
 6. O tecnico entra no APK com seu login `nome.aupha` e senha (contas antigas ainda aceitam e-mail). Tecnicos veem apenas tarefas atribuidas; contas de administrador veem todas as tarefas da empresa.
 
 ### Usuarios e niveis
 
-- **Master** corresponde ao papel `owner` ja existente. Tem acesso completo, cria usuarios, vincula contas antigas e altera niveis. A conta Master nao pode ser rebaixada nem criada pelo formulario.
-- **Administrativo** corresponde a `admin`. Pode operar o painel (agenda, clientes, equipamentos, orcamentos, estoque, relatorios e configuracoes da empresa), mas nao criar/vincular usuarios nem alterar niveis.
+- **Master** corresponde ao papel `owner`. Tem acesso completo ao painel da empresa e cria, redefine a senha e exclui os usuarios das academias (**Configuracoes > Usuarios**). Os usuarios da equipe aparecem ali somente para consulta.
+- **Administrativo** corresponde a `admin`. Pode operar o painel (agenda, clientes, equipamentos, orcamentos, estoque, relatorios e configuracoes da empresa), mas nao gerencia usuarios.
 - **Tecnico** corresponde a `technician`. Recebe apenas a projecao das suas tarefas pelas RPCs mobile; nao pode ler o documento JSONB completo nem operar o painel administrativo. Ao entrar pelo site, e direcionado ao portal tecnico.
-- O papel legado `manager` nao ganha acesso implicitamente; o Master pode ajusta-lo para um dos niveis suportados.
+- O papel legado `manager` nao ganha acesso implicitamente; o administrador da plataforma pode ajusta-lo para um dos niveis suportados.
 - **Cliente (academia)** corresponde a `client` e exige a academia (`client_id`) escolhida na criacao. Nao le o documento da empresa nem usa o painel ou o app tecnico; ao entrar e levado ao portal `?cliente=1`, que mostra somente os equipamentos e chamados da academia vinculada. O nivel de um cliente nao pode ser trocado depois.
+
+### Painel da plataforma (empresas clientes)
+
+Para comercializar o sistema, o **administrador da plataforma** acessa `https://app.alphagestao.app.br/?plataforma=1` (ou o icone de escudo ao lado da engrenagem, visivel so para ele). So ele:
+
+- cadastra empresas clientes (CNPJ com consulta automatica ou nome manual) com o contrato: plano, valor mensal, dia de vencimento, inicio/termino, **limite de usuarios**, contato, observacoes e PDF do contrato assinado (ate 2 MB);
+- ve a lista com situacao, usuarios em uso / liberados e receita mensal das empresas ativas;
+- cria e exclui usuarios da equipe (Master, Administrativo, Tecnico) de qualquer empresa, altera niveis e redefine senhas. Usuarios das academias sao criados pelo Master de cada empresa e **nao contam** no limite;
+- altera a situacao do contrato: **Suspenso** ou **Cancelado** bloqueia o login de todos os usuarios da empresa (equipe e academias, via bloqueio no Supabase Auth e verificacao `company_access_status` no painel, portal tecnico, APK e portal da academia; tokens ja emitidos podem durar ate 1 hora). **Ativo** libera novamente.
+
+Cada usuario continua trocando a propria senha em **Alterar minha senha**. Usuarios excluidos perdem o acesso e o login nunca e reutilizado; se a conta tiver historico que impede apagar no Auth, ela fica bloqueada permanentemente. Contas sem empresa vinculada nao criam mais empresas sozinhas: veem "Conta sem empresa vinculada".
+
+As regras ficam em `supabase/migrations/20270103010000_platform_admin.sql` (tabelas `platform_admins` e `company_contracts`, RPCs `platform_*`, `company_access_status`, limite aplicado na reserva `reserve_company_user`; `set_company_user_role`, `link_company_technician` e `create_company_for_current_user` deixam de ser acessiveis pelo app) e na funcao `manage-users` (acoes `create`, `delete`, `reset_password` e `set_status`). Depois de aplicar a migration, cadastre o administrador da plataforma (uma vez):
+
+```sql
+insert into public.platform_admins(user_id)
+select user_id from public.company_memberships
+where company_id = '<id da empresa ALPHA TEC>' and role = 'owner';
+```
+
+Empresas sem contrato cadastrado continuam ativas e sem limite ate o contrato ser salvo. `platformServer.test.ts` valida as regras em PostgreSQL isolado.
 
 ### Sessao no navegador
 
@@ -332,7 +353,7 @@ As regras ficam no banco (`supabase/migrations/20261228010000_client_portal.sql`
 
 O login e globalmente unico e usa o primeiro nome sem acentos: `joao.aupha`, `joao2.aupha`, etc. A numeracao e reservada no banco sob trava, inclusive entre empresas; reservas falhas nao sao reutilizadas. Internamente, somente as contas novas usam o identificador Auth `login@users.aupha.invalid`, sem envio de e-mail para esse dominio. A conta Master existente continua com seu e-mail original.
 
-O Master define uma senha inicial **numerica de 4 a 20 digitos**, que nunca e salva na base de cadastros nem retornada pela API. Cada usuario pode altera-la em **Alterar minha senha**, no painel ou app (tambem numerica, minimo 4 digitos). Como o Supabase Auth exige senhas mais longas, o app e a funcao `manage-users` convertem o PIN da mesma forma (`authPassword`) antes de enviar; contas com senha antiga continuam entrando com ela ate trocarem. Uma senha de 4 digitos e facil de adivinhar: prefira mais digitos para o Master e administradores. Recuperacao automatica por e-mail nao esta disponivel para os logins sinteticos; uma senha esquecida deve ser redefinida pelo responsavel no Supabase Auth (informe a senha convertida, `AuphaPin#<digitos>#Alpha-Tec`). A troca de senha inicial nao e obrigatoria nem forcada. Alteracoes de nivel sao impostas pelo servidor; o usuario deve recarregar/entrar novamente para atualizar a interface.
+Quem cria o usuario (administrador da plataforma ou Master, para academias) define uma senha inicial **numerica de 4 a 20 digitos**, que nunca e salva na base de cadastros nem retornada pela API. Cada usuario pode altera-la em **Alterar minha senha**, no painel ou app (tambem numerica, minimo 4 digitos). Como o Supabase Auth exige senhas mais longas, o app e a funcao `manage-users` convertem o PIN da mesma forma (`authPassword`) antes de enviar; contas com senha antiga continuam entrando com ela ate trocarem. Uma senha de 4 digitos e facil de adivinhar: prefira mais digitos para o Master e administradores. Recuperacao automatica por e-mail nao esta disponivel para os logins sinteticos; uma senha esquecida e redefinida pelo administrador da plataforma (ou pelo Master, para academias) com **Redefinir senha**. A troca de senha inicial nao e obrigatoria nem forcada. Alteracoes de nivel sao impostas pelo servidor; o usuario deve recarregar/entrar novamente para atualizar a interface.
 
 `userAccess.test.ts` testa login e o handler da Edge Function; `userLevelsServer.test.ts` executa as migracoes em PostgreSQL isolado e verifica os tres niveis, permissao de criacao, reservas, retry e protecao do Master. `node app\scripts\user-smoke.ts` disponibiliza respostas ficticias somente no loopback 5183 para validar a interface com `VITE_SUPABASE_URL=http://127.0.0.1:5183` e chave publica ficticia. Nao cria contas reais nem acessa producao; nao publique esse servidor.
 
@@ -342,7 +363,7 @@ Para publicar o backend com o Supabase CLI autenticado:
 supabase functions deploy manage-users --project-ref ippyxcxygatluaofuilk
 ```
 
-`supabase/config.toml` desativa a verificacao JWT legada do gateway apenas nessa funcao para compatibilidade com as chaves atuais. A funcao **exige e valida** o Bearer token via Supabase Auth e a permissao Master no banco antes de executar qualquer operacao privilegiada. `SUPABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY` sao disponibilizadas no ambiente privado das Edge Functions pelo Supabase; nao devem ser copiadas para variaveis `VITE_*`.
+`supabase/config.toml` desativa a verificacao JWT legada do gateway apenas nessa funcao para compatibilidade com as chaves atuais. A funcao **exige e valida** o Bearer token via Supabase Auth e a permissao (administrador da plataforma ou Master, somente para academias) no banco antes de executar qualquer operacao privilegiada. `SUPABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY` sao disponibilizadas no ambiente privado das Edge Functions pelo Supabase; nao devem ser copiadas para variaveis `VITE_*`.
 
 No editor do dashboard, publique `handler.ts` e `index.ts` da pasta `supabase/functions/manage-users` (ou seu conteudo combinado) e desative **Verify JWT with legacy secret** nessa funcao. Nunca habilite cadastro publico como substituto dessa operacao. Reservas usam identificador de operacao para evitar duplicacao no retry. Em erro de rede, confira a lista antes de repetir; falhas de limpeza da conta Auth sao apresentadas explicitamente para verificacao pelo Master.
 

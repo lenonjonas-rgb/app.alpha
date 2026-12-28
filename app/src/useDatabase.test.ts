@@ -68,6 +68,9 @@ vi.mock("./supabase", () => ({
 }));
 import { errorMessage, useDatabase } from "./useDatabase";
 
+const access = vi.hoisted(() => ({ assertCompanyAccess: vi.fn(async () => {}) }));
+vi.mock("./platform", () => access);
+
 const companyCache = vi.hoisted(() => new Map<string, unknown>());
 vi.mock("./companyCache", () => ({
   readStoredCompanyCache: async (key: string) => structuredClone(companyCache.get(key) ?? null),
@@ -110,6 +113,7 @@ beforeEach(() => {
   server.error = null;
   server.reads = [];
   server.rpc.mockReset();
+  access.assertCompanyAccess.mockReset().mockResolvedValue(undefined);
   companyCache.clear();
   const storage = new Map<string, string>();
   vi.stubGlobal("sessionStorage", {
@@ -126,6 +130,17 @@ afterEach(() => {
 });
 
 describe("sincronização da empresa", () => {
+  it("bloqueia o painel e não lê os dados quando o contrato da empresa está suspenso", async () => {
+    access.assertCompanyAccess.mockRejectedValue(new Error("Acesso da empresa suspenso. Fale com o administrador da plataforma."));
+    render();
+    cleanup = hooks.effect?.();
+    auth("INITIAL_SESSION");
+    await vi.waitFor(() => expect(render().cloud.mode).toBe("unavailable"));
+    expect(render().cloud.error).toContain("suspenso");
+    expect(render().data).toBeNull();
+    expect(server.reads).toEqual([]);
+  });
+
   it("só confirma o catálogo após a gravação e o reencontra ao carregar do servidor", async () => {
     const data = demoDatabase();
     data.clients[0].group = "Revendedor";

@@ -6,9 +6,11 @@ import { supabase } from "./supabase";
 import { administratorPortalUrl, companyRoles, equipmentPageTarget } from "./userAccess";
 import { errorMessage } from "./useDatabase";
 import { enforceBrowserSessionLimit } from "./sessionLimit";
+import { assertCompanyAccess } from "./platform";
 const TechnicianApp = lazy(() => import("./TechnicianApp"));
 const EquipmentPage = lazy(() => import("./EquipmentPage"));
 const ClientPortal = lazy(() => import("./ClientPortal"));
+const PlatformPanel = lazy(() => import("./PlatformPanel"));
 
 export function ApplicationRoot({ administrator }: { administrator: ReactNode }) {
   useEffect(() => {
@@ -19,6 +21,7 @@ export function ApplicationRoot({ administrator }: { administrator: ReactNode })
   const equipment = equipmentPageTarget(location.search);
   if (equipment) return <Suspense fallback={<p role="status">Carregando equipamento…</p>}><EquipmentPage {...equipment} /></Suspense>;
   if (params.get("cliente") === "1") return <Suspense fallback={<p role="status">Carregando portal…</p>}><ClientPortal /></Suspense>;
+  if (params.get("plataforma") === "1") return <Suspense fallback={<p role="status">Carregando painel…</p>}><PlatformPanel /></Suspense>;
   return params.get("tecnico") === "1"
     ? <TechnicianPortal />
     : administrator;
@@ -51,6 +54,8 @@ function TechnicianPortal() {
           if (membership.error) throw membership.error;
           if (!membership.data) throw new Error("Conta sem vínculo com uma empresa. Contate o administrador.");
           const role = z.enum(companyRoles).parse(membership.data.role);
+          await assertCompanyAccess(client);
+          if (!active || request !== sequence) return;
           checkedUserId = session.user.id;
           if (role === "client") {
             location.replace(`${location.pathname}?cliente=1`);

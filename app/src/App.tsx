@@ -451,6 +451,16 @@ export default function App() {
   }, [cloud.saveVersion]);
   const notificationState = useNotificationStates({ cloud: cloud.enabled, companyId: cloud.enabled ? cloud.companyId : null, userId: cloud.userId });
   const canSeeRequests = cloud.enabled && !!cloud.userId && (cloud.role === "owner" || cloud.role === "admin");
+  const [platformAdmin, setPlatformAdmin] = useState(false);
+  useEffect(() => {
+    const client = supabase;
+    if (!client || !cloud.userId || cloud.role !== "owner") return;
+    let active = true;
+    void client.rpc("platform_is_admin").then((result) => {
+      if (active) setPlatformAdmin(!result.error && result.data === true);
+    });
+    return () => { active = false; setPlatformAdmin(false); };
+  }, [cloud.userId, cloud.role]);
   const [bellRequests, setBellRequests] = useState<ServiceRequest[]>([]);
   useEffect(() => {
     if (!canSeeRequests || !supabase) return;
@@ -473,7 +483,6 @@ export default function App() {
         error={cloud.error}
         busy={cloud.busy}
         onLogin={(email, password) => void cloud.signIn(email, password)}
-        onCreateCompany={(name) => void cloud.createCompany(name)}
         onRetry={cloud.retry}
         onSignOut={() => void cloud.signOut()}
       />
@@ -996,6 +1005,9 @@ export default function App() {
             <NotificationBell notifications={notifications} states={notificationState.states} error={notificationState.error}
               onDismissError={notificationState.dismissError} onOpen={openNotification} onMarkRead={notificationState.markRead}
               onMarkUnread={notificationState.markUnread} onDismiss={notificationState.dismiss} />
+            {platformAdmin && <a className="icon-button" href="/?plataforma=1" title="Painel da plataforma" aria-label="Painel da plataforma">
+              <ShieldCheck size={19} />
+            </a>}
             <button type="button" className={`icon-button topbar-gear${view === "preferences" ? " active" : ""}`}
               title="Preferências" aria-label="Preferências" onClick={() => navigate("preferences")}>
               <Settings size={19} />
