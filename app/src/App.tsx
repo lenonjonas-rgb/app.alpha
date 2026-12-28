@@ -74,6 +74,7 @@ import {
   validateDatabase,
 } from "./domain";
 import { downloadFile, errorMessage, useDatabase } from "./useDatabase";
+import { prepareLogo } from "./logoImage";
 import { Badge, Empty, Modal } from "./components";
 import { clientReportOptions, matchesClientCategory } from "./clientReporting";
 import { DropdownMenu } from "./DropdownMenu";
@@ -2647,6 +2648,8 @@ function SettingsPanel({
                   ...current.settings,
                   company: String(form.get("company")).trim(),
                   technician: String(form.get("technician")).trim(),
+                  phone: String(form.get("phone") ?? "").trim(),
+                  email: String(form.get("email") ?? "").trim(),
                   logo,
                 },
               }));
@@ -2679,26 +2682,7 @@ function SettingsPanel({
                     if (!file) return;
                     setLogoLoading(true);
                     try {
-                      if (
-                        !["image/png", "image/jpeg", "image/webp"].includes(
-                          file.type,
-                        ) ||
-                        file.size > 1_000_000
-                      )
-                        throw new Error("Use PNG, JPG ou WebP de até 1 MB.");
-                      const result = await new Promise<string>(
-                        (resolve, reject) => {
-                          const reader = new FileReader();
-                          reader.onload = () => resolve(String(reader.result));
-                          reader.onerror = () =>
-                            reject(new Error("Não foi possível ler a imagem."));
-                          reader.readAsDataURL(file);
-                        },
-                      );
-                      const image = new Image();
-                      image.src = result;
-                      await image.decode();
-                      setLogo(result);
+                      setLogo(await prepareLogo(file));
                       onError("");
                     } catch (cause) {
                       onError(errorMessage(cause));
@@ -2744,6 +2728,29 @@ function SettingsPanel({
                 maxLength={100}
               />
             </label>
+            <label className="field">
+              Telefone / WhatsApp
+              <input
+                name="phone"
+                type="tel"
+                defaultValue={data.settings.phone}
+                key={`phone-${data.settings.phone}`}
+                maxLength={100}
+                placeholder="(47) 99999-9999"
+              />
+              <small>Aparece nas etiquetas QR e no portal do cliente.</small>
+            </label>
+            <label className="field">
+              E-mail
+              <input
+                name="email"
+                type="email"
+                defaultValue={data.settings.email}
+                key={`email-${data.settings.email}`}
+                maxLength={320}
+                placeholder="contato@empresa.com.br"
+              />
+            </label>
             {[
               ["CNPJ", data.settings.cnpj],
               ["Razão social", data.settings.legalName],
@@ -2751,8 +2758,6 @@ function SettingsPanel({
               ["Situação cadastral", data.settings.registrationStatus],
               ["Data de abertura", data.settings.openingDate],
               ["Endereço cadastral", data.settings.address],
-              ["Telefone cadastral", data.settings.phone],
-              ["E-mail cadastral", data.settings.email],
               ["CNAE principal", data.settings.mainCnae ? `${data.settings.mainCnae} ${data.settings.mainCnaeDescription}` : ""],
               ["CNAEs secundários", data.settings.secondaryCnaes.join(" · ")],
               ["Natureza jurídica", data.settings.legalNature],
