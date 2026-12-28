@@ -1,7 +1,9 @@
 import { z } from "zod";
 import { equipmentDisplayCode } from "./domain";
 import type { Database } from "./domain";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "./supabase";
+import { loginEmail, signInWithPin } from "./userAccess";
 
 export const serviceRequestStatuses = ["Aberto", "Em análise", "OS gerada", "Recusado"] as const;
 export type ServiceRequestStatus = typeof serviceRequestStatuses[number];
@@ -97,6 +99,28 @@ export async function loadServiceRequestPhotos(id: string): Promise<ServiceReque
   const result = await supabase.rpc("service_request_photos", { p_id: id });
   if (result.error) throw result.error;
   return serviceRequestPhotosSchema.parse(result.data ?? []);
+}
+
+type RequestClient = Pick<SupabaseClient, "auth" | "from" | "rpc">;
+
+/** Chamado pelo QR: confirma usuário e senha da academia a cada abertura, sem usar a sessão salva no navegador. */
+export async function openServiceRequestAsClient(client: RequestClient, input: {
+  companyId: string; equipmentId: string; login: string; password: string; description: string; photos: unknown[];
+}): Promise<ServiceRequest> {
+  const signIn = await signInWithPin((credentials) => client.auth.signInWithPassword(credentials), loginEmail(input.login), input.password);
+  if (signIn.error) throw signIn.error;
+  try {
+    const membership = await client.from("company_memberships").select("role")
+      .eq("user_id", signIn.data.user?.id ?? "").eq("company_id", input.companyId).maybeSingle();
+    if (membership.error) throw membership.error;
+    if (membership.data?.role !== "client") throw new Error("Use o usuário e a senha da academia para abrir o chamado.");
+    const result = await client.rpc("open_service_request", { p_company: input.companyId, p_equipment: input.equipmentId,
+      p_description: input.description, ...(input.photos.length ? { p_photos: input.photos } : {}) });
+    if (result.error) throw result.error;
+    return serviceRequestSchema.parse(result.data);
+  } finally {
+    await client.auth.signOut({ scope: "local" });
+  }
 }
 
 export const formatServiceRequestNumber = (request: Pick<ServiceRequest, "number">) =>

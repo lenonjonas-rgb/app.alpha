@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { demoDatabase } from "./domain";
 import { equipmentLabelsHtml } from "./equipmentLabels";
-import { averageServiceTime, formatDuration, formatServiceRequestNumber, serviceRequestDuration, serviceRequestOrderDraft, serviceRequestStatusLabel } from "./serviceRequests";
+import { averageServiceTime, formatDuration, formatServiceRequestNumber, openServiceRequestAsClient, serviceRequestDuration, serviceRequestOrderDraft, serviceRequestStatusLabel } from "./serviceRequests";
 import type { ServiceRequest } from "./serviceRequests";
 import { enforceBrowserSessionLimit } from "./sessionLimit";
 import { browserSessionExpired, browserSessionExpiresAt, equipmentPageTarget, equipmentPageUrl } from "./userAccess";
@@ -104,5 +104,39 @@ describe("Chamados das academias", () => {
     expect(serviceRequestStatusLabel(requests[0])).toBe("Finalizado");
     expect(serviceRequestStatusLabel(requests[2])).toBe("OS gerada");
     expect(formatServiceRequestNumber({ number: 7 })).toBe("CH-0007");
+  });
+});
+
+describe("chamado pelo QR", () => {
+  function fakeClient(role: string) {
+    const calls: string[] = [];
+    const query = { select: () => query, eq: () => query, maybeSingle: async () => ({ data: { role }, error: null }) };
+    const client = {
+      auth: {
+        signInWithPassword: async ({ email }: { email: string }) => { calls.push(`login:${email}`); return { data: { user: { id: "u1" } }, error: null }; },
+        signOut: async () => { calls.push("logout"); return { error: null }; },
+      },
+      from: () => query,
+      rpc: async (fn: string) => {
+        calls.push(fn);
+        return { data: { id: "r1", number: 3, clientId: "c1", equipmentId: "e1", equipmentName: "Esteira", description: "Parou de ligar",
+          requesterName: "Academia", status: "Aberto", orderId: null, response: null, createdAt: "2026-01-01T10:00:00Z", updatedAt: "2026-01-01T10:00:00Z" }, error: null };
+      },
+    };
+    return { calls, client: client as unknown as Parameters<typeof openServiceRequestAsClient>[0] };
+  }
+  const input = { companyId: "co", equipmentId: "e1", login: "academia.aupha", password: "abcd", description: "Parou de ligar", photos: [] };
+
+  it("exige usuário e senha da academia a cada chamado e não mantém a sessão", async () => {
+    const { calls, client } = fakeClient("client");
+    expect((await openServiceRequestAsClient(client, input)).number).toBe(3);
+    expect(calls).toEqual(["login:academia.aupha@users.aupha.invalid", "open_service_request", "logout"]);
+  });
+
+  it("recusa login da equipe na página do QR", async () => {
+    const { calls, client } = fakeClient("owner");
+    await expect(openServiceRequestAsClient(client, input)).rejects.toThrow("usuário e a senha da academia");
+    expect(calls).not.toContain("open_service_request");
+    expect(calls.at(-1)).toBe("logout");
   });
 });

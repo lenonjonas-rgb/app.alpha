@@ -2,13 +2,12 @@ import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import "./TechnicianApp.css";
 import { displayDate, equipmentDisplayCode, equipmentExtraCode } from "./domain";
-import { PortalLogin } from "./PortalLogin";
 import { signOutPortal, usePortalSession } from "./portalSession";
-import { displayDateTime, publicAnswerText, publicEquipmentSchema, publicOrderSchema, serviceRequestSchema } from "./serviceRequests";
+import { displayDateTime, openServiceRequestAsClient, publicAnswerText, publicEquipmentSchema, publicOrderSchema } from "./serviceRequests";
 import type { PublicEquipment, PublicOrder } from "./serviceRequests";
 import { ServiceRequestList, ServiceRequestPhotoPicker } from "./ServiceRequestList";
 import type { PickedPhoto } from "./ServiceRequestList";
-import { supabase } from "./supabase";
+import { createIsolatedClient, supabase } from "./supabase";
 import { errorMessage } from "./useDatabase";
 
 export default function EquipmentPage({ companyId, equipmentId }: { companyId: string; equipmentId: string }) {
@@ -62,12 +61,13 @@ export default function EquipmentPage({ companyId, equipmentId }: { companyId: s
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!supabase || busy) return;
+    const form = new FormData(event.currentTarget as HTMLFormElement);
     setBusy(true); setError(""); setNotice("");
     try {
-      const result = await supabase.rpc("open_service_request", { p_company: companyId, p_equipment: equipmentId, p_description: description,
-        ...(photos.length ? { p_photos: photos } : {}) });
-      if (result.error) throw result.error;
-      serviceRequestSchema.parse(result.data);
+      const client = createIsolatedClient();
+      if (!client) throw new Error("Configuração Supabase ausente.");
+      await openServiceRequestAsClient(client, { companyId, equipmentId, description, photos,
+        login: String(form.get("login")), password: String(form.get("password")) });
       setDescription(""); setPhotos([]); setOpening(false);
       setNotice("Chamado aberto. A assistência técnica foi avisada e acompanhará por aqui.");
       await load();
@@ -95,18 +95,16 @@ export default function EquipmentPage({ companyId, equipmentId }: { companyId: s
       <h2>Abrir chamado</h2>
       {notice && <p role="status" className="tech-success">{notice}</p>}
       {error && <p role="alert" className="tech-error">{error}</p>}
-      {!session && <PortalLogin intro="Para abrir um chamado deste equipamento, entre com o usuário da academia." />}
-      {session && !page.canOpenRequest && <>
-        <p>Este usuário não tem acesso aos chamados deste equipamento.</p>
-        <button onClick={() => void signOutPortal()}>Entrar com outro usuário</button>
-      </>}
-      {session && page.canOpenRequest && (opening
+      {opening
         ? <form onSubmit={submit}>
           <label>Descreva o problema
             <textarea rows={5} minLength={5} maxLength={2000} required value={description}
               onChange={(event) => setDescription(event.target.value)} placeholder="Ex.: esteira desligando sozinha após 10 minutos de uso." />
           </label>
           <ServiceRequestPhotoPicker photos={photos} onChange={setPhotos} disabled={busy} />
+          <p>Para enviar, confirme o usuário e a senha da academia.</p>
+          <label>Usuário<input name="login" type="text" placeholder="academia.aupha" autoComplete="off" required disabled={busy} /></label>
+          <label>Senha<input name="password" type="password" autoComplete="off" required disabled={busy} /></label>
           <div className="tech-actions">
             <button disabled={busy}>{busy ? "Enviando…" : "Enviar chamado"}</button>
             <button type="button" className="secondary" disabled={busy} onClick={() => setOpening(false)}>Cancelar</button>
@@ -115,8 +113,8 @@ export default function EquipmentPage({ companyId, equipmentId }: { companyId: s
         : <div className="tech-actions">
           <button onClick={() => { setOpening(true); setNotice(""); }}>Abrir chamado</button>
           <a href="?cliente=1">Meus equipamentos</a>
-          <button className="secondary" onClick={() => void signOutPortal()}>Sair</button>
-        </div>)}
+          {session && <button className="secondary" onClick={() => void signOutPortal()}>Sair</button>}
+        </div>}
       {page.requests.length > 0 && <ServiceRequestList requests={page.requests} openId={requestId} canViewPhotos={page.canOpenRequest}
         onToggle={(id) => setRequestId(requestId === id ? null : id)} />}
     </section>

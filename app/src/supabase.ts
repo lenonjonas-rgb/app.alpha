@@ -22,3 +22,17 @@ export const supabase =
         },
       })
     : null;
+
+/** Cliente sem sessão salva, para confirmar credenciais sem trocar o login do navegador. */
+export function createIsolatedClient() {
+  return supabase
+    ? createClient(url, publishableKey, {
+        auth: {
+          autoRefreshToken: false,
+          persistSession: false,
+          detectSessionInUrl: false,
+          storageKey: "alpha-qr-request",
+        },
+      })
+    : null;
+}
