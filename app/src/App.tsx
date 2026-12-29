@@ -65,6 +65,7 @@ import {
   orderServiceAddress,
   splitAssemblySelections,
   replicateOrder,
+  rescheduleOrder,
   initials,
   localDay,
   moveStock,
@@ -75,6 +76,8 @@ import {
 } from "./domain";
 import { downloadFile, errorMessage, useDatabase } from "./useDatabase";
 import { prepareLogo } from "./logoImage";
+import { CalendarHover } from "./CalendarHover";
+import type { CalendarAnchor } from "./CalendarHover";
 import { Badge, Empty, Modal } from "./components";
 import { clientReportOptions, matchesClientCategory } from "./clientReporting";
 import { DropdownMenu } from "./DropdownMenu";
@@ -382,6 +385,7 @@ export default function App() {
   const [billingOrderId, setBillingOrderId] = useState("");
   const [error, setError] = useState("");
   const calendar = useRef<FullCalendar>(null);
+  const [calendarHover, setCalendarHover] = useState<CalendarAnchor | null>(null);
   useEffect(() => {
     if (!printRequest) return;
     const timer = window.setTimeout(() => {
@@ -1326,9 +1330,35 @@ export default function App() {
                         hour12: false,
                       }}
                       datesSet={(event) => setCalendarTitle(event.view.title)}
+                      editable
+                      eventDurationEditable={false}
+                      eventDragStart={() => setCalendarHover(null)}
+                      eventDrop={(info) => {
+                        const start = info.event.start;
+                        const pad = (value: number) => String(value).padStart(2, "0");
+                        if (!start) return info.revert();
+                        const date = `${start.getFullYear()}-${pad(start.getMonth() + 1)}-${pad(start.getDate())}`;
+                        const time = `${pad(start.getHours())}:${pad(start.getMinutes())}`;
+                        const order = database.orders.find((item) => item.id === info.event.id);
+                        try {
+                          const saved = commit((current) => rescheduleOrder(current, info.event.id, date, time));
+                          setNotice(`${order?.code ?? "OS"} reagendada para ${date.split("-").reverse().join("/")} às ${time}.`);
+                          setError("");
+                          void Promise.resolve(saved).catch((cause: unknown) => setError(errorMessage(cause)));
+                        } catch (cause) {
+                          info.revert();
+                          setError(errorMessage(cause));
+                        }
+                      }}
+                      eventMouseEnter={(info) => {
+                        const rect = info.el.getBoundingClientRect();
+                        setCalendarHover({ id: info.event.id, left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom });
+                      }}
+                      eventMouseLeave={() => setCalendarHover(null)}
                       events={orders.map((item) => ({
                         id: item.id,
                         title: item.title,
+                        editable: item.status !== "Finalizada",
                         start: `${item.date}T${item.time}`,
                         end: new Date(
                           new Date(`${item.date}T${item.time}`).getTime() +
@@ -1349,9 +1379,10 @@ export default function App() {
                           time,
                         });
                       }}
-                      eventClick={(event) =>
-                        setDetail({ kind: "order", id: event.event.id })
-                      }
+                      eventClick={(event) => {
+                        setCalendarHover(null);
+                        setDetail({ kind: "order", id: event.event.id });
+                      }}
                       eventContent={(event) => (
                         <div className="calendar-event-content">
                           <span>{event.timeText}</span>
@@ -1362,6 +1393,7 @@ export default function App() {
                         </div>
                       )}
                     />
+                    {calendarHover && <CalendarHover data={database} anchor={calendarHover} />}
                   </div>
                   <div className="calendar-footer">
                     <div className="legend">

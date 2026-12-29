@@ -52,6 +52,9 @@ import {
   normalizeCnpj,
 } from "./cnpj";
 import { formatCpf, isValidCpf } from "./cpf";
+import { lookupPostalCode } from "./cep";
+import { formatClientAddress, parseClientAddress } from "./clientAddress";
+import type { ClientAddressParts } from "./clientAddress";
 import { orderTypes, orderTypeQuestionnaireSchema } from "./questionnaireSchema";
 import { equipmentDefaultQuestionnaire, orderEquipmentQuestionnaires, replaceOrderQuestionnaire } from "./questionnaires";
 import type { OrderEquipmentSelection } from "./questionnaires";
@@ -239,9 +242,43 @@ function ClientFormFields({ client }: { client?: Client }) {
   const [group, setGroup] = useState(client?.group ?? "Academias");
   const [phone, setPhone] = useState(client?.phone ?? "");
   const [email, setEmail] = useState(client?.email ?? "");
-  const [address, setAddress] = useState(client?.address ?? "");
+  const [addressParts, setAddressParts] = useState(() => parseClientAddress(client?.address ?? ""));
+  const [addressTouched, setAddressTouched] = useState(false);
   const [municipality, setMunicipality] = useState(() => clientMunicipality(client));
   const [active, setActive] = useState(client?.active ?? true);
+  const [postalLookup, setPostalLookup] = useState({ code: "", status: "", message: "", attempt: 0 });
+  const numberInput = useRef<HTMLInputElement>(null);
+  const streetInput = useRef<HTMLInputElement>(null);
+  const postalCode = addressParts.postalCode;
+  const address = addressTouched
+    ? formatClientAddress(addressParts, municipality.city, municipality.state)
+    : client?.address ?? "";
+  function changeAddress(change: Partial<ClientAddressParts>) {
+    setAddressParts((current) => ({ ...current, ...change }));
+    setAddressTouched(true);
+  }
+
+  useEffect(() => {
+    const code = postalLookup.code;
+    if (code.length !== 8) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setPostalLookup((current) => ({ ...current, status: "loading", message: "Consultando CEP…" }));
+      void lookupPostalCode(code, controller.signal).then((found) => {
+        if (controller.signal.aborted) return;
+        setAddressParts((current) => ({ ...current, street: found.street, district: found.neighborhood }));
+        setAddressTouched(true);
+        setMunicipality({ city: found.city, state: found.state });
+        setPostalLookup((current) => ({ ...current, status: "success",
+          message: found.street ? "Endereço localizado. Informe o número e, se houver, o complemento." : "CEP geral: informe o logradouro e o número." }));
+        window.requestAnimationFrame(() => (found.street ? numberInput : streetInput).current?.focus());
+      }).catch((cause: unknown) => {
+        if (!controller.signal.aborted)
+          setPostalLookup((current) => ({ ...current, status: "error", message: `${errorMessage(cause)} Você pode preencher o endereço manualmente.` }));
+      });
+    }, 450);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [postalLookup.code, postalLookup.attempt]);
   const [lookup, setLookup] = useState<{
     document: string;
     status: "idle" | "loading" | "success" | "error";
@@ -273,7 +310,14 @@ function ClientFormFields({ client }: { client?: Client }) {
           setName(registration.tradeName || registration.legalName);
           if (registration.phone) setPhone(registration.phone);
           if (registration.email) setEmail(registration.email);
-          if (registration.address) setAddress(registration.address);
+          if (registration.address) {
+            const details = registration.addressDetails;
+            setAddressParts(details?.street
+              ? { street: details.street, number: details.number, complement: details.complement,
+                  district: details.district, postalCode: details.postalCode.replace(/\D/g, "") }
+              : parseClientAddress(registration.address));
+            setAddressTouched(true);
+          }
           const location = registration.addressDetails;
           if (location?.city) setMunicipality((current) =>
             current.city && normalizedCnpj === originalCnpj ? current : { city: location.city, state: location.state });
@@ -416,25 +460,54 @@ function ClientFormFields({ client }: { client?: Client }) {
           maxLength={160}
         />
       </label>
+      <label className="field">
+        CEP
+        <input name="addressPostalCode" inputMode="numeric" autoComplete="postal-code" maxLength={9} placeholder="00000-000"
+          value={postalCode.length > 5 ? `${postalCode.slice(0, 5)}-${postalCode.slice(5)}` : postalCode}
+          onChange={(event) => {
+            const value = event.target.value.replace(/\D/g, "").slice(0, 8);
+            changeAddress({ postalCode: value });
+            setPostalLookup((current) => ({ ...current, code: value, status: "", message: "" }));
+          }} />
+        <small className={`client-document-status ${postalLookup.status}`}
+          role={postalLookup.status === "error" ? "alert" : "status"}>{postalLookup.message}</small>
+        {postalLookup.status === "error" && <button type="button" className="text-button"
+          onClick={() => setPostalLookup((current) => ({ ...current, attempt: current.attempt + 1 }))}>Consultar CEP novamente</button>}
+      </label>
+      <label className="field">
+        Bairro
+        <input name="addressDistrict" value={addressParts.district} maxLength={120}
+          onChange={(event) => changeAddress({ district: event.target.value })} />
+      </label>
       <label className="field full">
-        Endereço
-        <input
-          name="address"
-          value={address}
-          onChange={(event) => setAddress(event.target.value)}
-          maxLength={300}
-        />
+        Logradouro
+        <input name="addressStreet" ref={streetInput} value={addressParts.street} maxLength={200} placeholder="Rua, avenida, rodovia…"
+          onChange={(event) => changeAddress({ street: event.target.value })} />
+      </label>
+      <label className="field">
+        Número
+        <input name="addressNumber" ref={numberInput} value={addressParts.number} maxLength={30} placeholder="Ex.: 120 ou S/N"
+          onChange={(event) => changeAddress({ number: event.target.value })} />
+      </label>
+      <label className="field">
+        Complemento
+        <input name="addressComplement" value={addressParts.complement} maxLength={120} placeholder="Sala, bloco, loja…"
+          onChange={(event) => changeAddress({ complement: event.target.value })} />
       </label>
       <label className="field">
         Cidade
         <input name="city" value={municipality.city} maxLength={120}
-          onChange={(event) => setMunicipality({ ...municipality, city: event.target.value })} />
+          onChange={(event) => { setMunicipality({ ...municipality, city: event.target.value }); setAddressTouched(true); }} />
       </label>
       <label className="field">
         UF
         <input name="state" value={municipality.state} maxLength={2} pattern="[A-Za-z]{2}" title="Informe a sigla de dois caracteres"
-          onChange={(event) => setMunicipality({ ...municipality, state: event.target.value.toUpperCase() })} />
+          onChange={(event) => { setMunicipality({ ...municipality, state: event.target.value.toUpperCase() }); setAddressTouched(true); }} />
       </label>
+      <input type="hidden" name="address" value={address} readOnly />
+      {address && <p className="field full client-address-preview">
+        <small>Endereço usado no mapa e no deslocamento</small>{address}
+      </p>}
       <label className="field">
         Situação
         <select

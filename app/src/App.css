@@ -801,6 +801,64 @@ h1 {
   gap: 0;
   padding: 3px;
 }
+.fc-event[draggable], .fc-event.fc-event-draggable {
+  cursor: grab;
+}
+.client-address-preview {
+  margin: 0;
+  padding: 8px 10px;
+  background: #f6f8fa;
+  border-radius: 6px;
+  font-size: 12px;
+  color: #2b3440;
+}
+.client-address-preview small {
+  display: block;
+  color: #7a8592;
+  margin-bottom: 2px;
+}
+.calendar-hover {
+  position: fixed;
+  z-index: 60;
+  width: 320px;
+  padding: 12px 14px;
+  background: #fff;
+  border: 1px solid #e2e6ea;
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(20, 30, 45, 0.18);
+  pointer-events: none;
+  font-size: 12px;
+  color: #2b3440;
+}
+.calendar-hover header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.calendar-hover-title {
+  margin: 6px 0 8px;
+  font-weight: 600;
+  font-size: 13px;
+}
+.calendar-hover dl {
+  display: grid;
+  grid-template-columns: 70px 1fr;
+  gap: 4px 8px;
+  margin: 0;
+}
+.calendar-hover dt {
+  color: #7a8592;
+}
+.calendar-hover dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.calendar-hover small {
+  display: block;
+  margin-top: 8px;
+  color: #7a8592;
+}
 .fc .fc-scrollgrid {
   border-radius: 0;
 }

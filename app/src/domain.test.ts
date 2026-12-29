@@ -18,6 +18,7 @@ import {
   orderMargin,
   updateOrderDetails,
   replicateOrder,
+  rescheduleOrder,
   convertQuote,
   demoDatabase,
   emptyDatabase,
@@ -789,5 +790,22 @@ describe("orcamentos e OS", () => {
     expect(() => validateDatabase(altered)).toThrow("Reposição de peça");
     expect(() => reverseOrderConsumption(finalized, "unknown", { [available[0].id]: 1 }, "Motivo válido", true))
       .toThrow("OS finalizada");
+  });
+});
+
+describe("reagendamento pelo calend?rio", () => {
+  it("altera data e hor?rio e registra no hist?rico", () => {
+    const data = demoDatabase();
+    const order = data.orders.find((item) => item.status !== "Finalizada")!;
+    const next = rescheduleOrder(data, order.id, "2027-03-15", "14:30");
+    const moved = next.orders.find((item) => item.id === order.id)!;
+    expect([moved.date, moved.time]).toEqual(["2027-03-15", "14:30"]);
+    expect(moved.history.at(-1)!.description).toContain("para 15/03/2027 14:30");
+  });
+  it("bloqueia OS finalizada", () => {
+    const data = demoDatabase();
+    const order = data.orders[0];
+    const done = { ...data, orders: data.orders.map((item) => item.id === order.id ? { ...item, status: "Finalizada" as const } : item) };
+    expect(() => rescheduleOrder(done, order.id, "2027-03-15", "09:00")).toThrow("finalizada");
   });
 });

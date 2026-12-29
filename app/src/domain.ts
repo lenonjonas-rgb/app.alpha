@@ -1075,6 +1075,26 @@ export function validateOrderDetails(order: Order, data: Database) {
       throw new Error("Informe o motivo da pausa.");
   });
 }
+export function rescheduleOrder(data: Database, orderId: string, date: string, time: string): Database {
+  const order = data.orders.find((item) => item.id === orderId);
+  if (!order) throw new Error("OS nao encontrada.");
+  if (order.status === "Finalizada") throw new Error("OS finalizada não pode ser reagendada.");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time)) throw new Error("Data ou horário inválido.");
+  if (order.date === date && order.time === time) return data;
+  const contractId = getOrderDetails(order).maintenanceContract?.id;
+  const contract = contractId ? data.maintenanceContracts.find((item) => item.id === contractId) : undefined;
+  if (contract && (date < contract.startsOn || date > contract.endsOn))
+    throw new Error("A data da OS vinculada deve estar dentro da vigência do contrato.");
+  const label = (day: string, hour: string) => `${day.split("-").reverse().join("/")} ${hour}`;
+  return validateDatabase({
+    ...data,
+    orders: data.orders.map((item) => item.id === orderId ? {
+      ...item, date, time,
+      history: [...item.history, { id: makeId(), at: new Date().toISOString(),
+        description: `Reagendada de ${label(order.date, order.time)} para ${label(date, time)}` }],
+    } : item),
+  });
+}
 export function updateOrderDetails(
   data: Database,
   orderId: string,
