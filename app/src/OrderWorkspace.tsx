@@ -71,8 +71,7 @@ import { prepareQuestionnairePhoto } from "./questionnairePhoto";
 import { questionAnswerText, questionSignature, withQuestionAnswer } from "./questionnaireAnswers";
 import { addQuestionnaire, assertSingleEquipmentQuestionnaire, assignQuestionnaireEquipment, keepEquipmentQuestionnaire, replaceOrderQuestionnaire } from "./questionnaires";
 import { EquipmentSelections, EquipmentSelectionSummary } from "./EquipmentModelPicker";
-import { serviceDistanceForActivity, serviceDistanceText } from "./serviceDistance";
-import { captureLocation } from "./mobile";
+import { registeredServiceLocation, serviceDistanceText } from "./serviceDistance";
 import { csvContent } from "./reporting";
 import { TravelPanel } from "./TravelPanel";
 import { assertTravelReady, travelValues } from "./travel";
@@ -2504,20 +2503,22 @@ function QuestionEditor({
   );
 }
 
-function ActivityEditor({
+export function ActivityEditor({
   order,
   clientAddress,
   allowed,
+  initialKind,
   onClose,
   onSave,
 }: {
   order: Order;
   clientAddress: string;
   allowed: Activity["kind"][];
+  initialKind?: Activity["kind"];
   onClose: () => void;
   onSave: (activity: Activity) => void;
 }) {
-  const [kind, setKind] = useState<Activity["kind"]>(allowed[0]);
+  const [kind, setKind] = useState<Activity["kind"]>(initialKind && allowed.includes(initialKind) ? initialKind : allowed[0]);
   const [error, setError] = useState("");
   const [locating, setLocating] = useState(false);
   const [at] = useState(localDateTime);
@@ -2533,19 +2534,18 @@ function ActivityEditor({
             const date = new Date(String(form.get("at")));
             if (date.getTime() > Date.now() + 1000)
               throw new Error("Não registre atividade em horário futuro.");
-            const location = kind === "Check-in" || kind === "Check-out" ? await captureLocation() : undefined;
+            const at = date.toISOString();
             onSave({
               id: makeId(),
               kind,
-              at: date.toISOString(),
+              at,
               technician: String(form.get("technician")).trim(),
               reason: String(form.get("reason") ?? "").trim(),
               justification: String(form.get("justification")).trim(),
               origin: "Web local",
-              ...(location ? {
-                location,
-                serviceDistance: serviceDistanceForActivity(order, { address: clientAddress }, location),
-              } : {}),
+              ...(kind === "Check-in" || kind === "Check-out"
+                ? registeredServiceLocation(order, { address: clientAddress }, at)
+                : {}),
             });
           } catch (cause) {
             setError(errorMessage(cause));
@@ -2602,12 +2602,12 @@ function ActivityEditor({
             Justificativa
             <textarea name="justification" disabled={locating} rows={3} maxLength={1000} />
           </label>
-          {(kind === "Check-in" || kind === "Check-out") && <p className="full">Será solicitado o GPS deste dispositivo no momento do registro. A distância é calculada até o ponto confirmado do atendimento; o registro administrativo mantém a origem Web local.</p>}
+          {(kind === "Check-in" || kind === "Check-out") && <p className="full">Pelo navegador, a entrada e a saída são registradas sempre no endereço do atendimento desta OS, sem solicitar o GPS deste dispositivo. Origem do registro: Web local.</p>}
         </div>
         <footer className="modal-footer">
           <button className="button primary" disabled={locating}>
             <Save size={16} />
-            {locating ? "Obtendo GPS e registrando…" : "Registrar atividade"}
+            {locating ? "Registrando…" : "Registrar atividade"}
           </button>
         </footer>
       </form>

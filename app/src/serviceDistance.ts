@@ -23,8 +23,24 @@ export function serviceDistanceForActivity(
   return { ...point, meters: distanceMeters(location, point) };
 }
 
+/** Registro pelo navegador: a entrada/saída é sempre lançada no endereço registrado da visita, sem GPS. */
+export function registeredServiceLocation(
+  order: Order,
+  client: { address: string },
+  at: string,
+): Pick<Activity, "location" | "serviceDistance"> {
+  const point = order.details?.servicePoint;
+  if (!point || point.address !== orderServiceAddress(order, client)) return {};
+  return {
+    location: { latitude: point.latitude, longitude: point.longitude, accuracy: 0, capturedAt: at },
+    serviceDistance: { ...point, meters: 0 },
+  };
+}
+
 export function serviceDistanceText(activity: Activity): string {
   if (activity.kind !== "Check-in" && activity.kind !== "Check-out") return "Não se aplica";
+  if (activity.origin === "Web local" && activity.location?.accuracy === 0)
+    return "Registrado pelo navegador no endereço do atendimento";
   if (!activity.location) return "GPS não registrado";
   if (!activity.serviceDistance) return "Sem ponto confirmado na data do registro";
   return `${activity.serviceDistance.meters.toLocaleString("pt-BR")} m do atendimento (linha reta)`;

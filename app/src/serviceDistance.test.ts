@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { demoDatabase, getOrderDetails, orderServiceAddress, validateDatabase } from "./domain";
 import type { Activity } from "./domain";
-import { distanceMeters, serviceDistanceForActivity, serviceDistanceText } from "./serviceDistance";
+import { distanceMeters, registeredServiceLocation, serviceDistanceForActivity, serviceDistanceText } from "./serviceDistance";
 
 describe("distância em linha reta do atendimento", () => {
   it("calcula metros inclusive zero, cruzamento do meridiano e antípodas", () => {
@@ -44,5 +44,22 @@ describe("distância em linha reta do atendimento", () => {
       latitude: 0, longitude: 0, accuracy: 12, capturedAt: activity.at,
     } })).toBe("Sem ponto confirmado na data do registro");
     expect(serviceDistanceText({ ...activity, kind: "Pausa" })).toBe("Não se aplica");
+  });
+
+  it("registra entrada/saída do navegador no endereço confirmado da visita", () => {
+    const data = demoDatabase();
+    const order = data.orders[0];
+    const client = data.clients.find((item) => item.id === order.clientId)!;
+    const at = new Date().toISOString();
+    expect(registeredServiceLocation(order, client, at)).toEqual({});
+    order.details = { ...getOrderDetails(order), servicePoint: {
+      latitude: -27.58, longitude: -48.58, address: orderServiceAddress(order, client),
+    } };
+    const registered = registeredServiceLocation(order, client, at);
+    expect(registered.location).toEqual({ latitude: -27.58, longitude: -48.58, accuracy: 0, capturedAt: at });
+    expect(registered.serviceDistance?.meters).toBe(0);
+    const activity: Activity = { id: "web", at, kind: "Check-out", technician: "Admin", origin: "Web local",
+      reason: "", justification: "", ...registered };
+    expect(serviceDistanceText(activity)).toBe("Registrado pelo navegador no endereço do atendimento");
   });
 });

@@ -25,7 +25,9 @@ import {
   MessageCircle,
   MoreVertical,
   Package,
+  Pause,
   Pencil,
+  Play,
   Plus,
   Printer,
   Receipt,
@@ -44,10 +46,12 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Capacitor } from "@capacitor/core";
-import type { Database, Order, OrderSituation, OrderStatus, Quote } from "./domain";
+import type { Activity, Database, Order, OrderSituation, OrderStatus, Quote } from "./domain";
 import {
+  allowedActivities,
+  appendActivity,
+  orderPending,
   changeOrderSituation,
-  changeOrderStatus,
   orderSituation,
   orderSituationGroups,
   changeQuoteStatus,
@@ -93,7 +97,7 @@ import { buildNotifications, maintenanceNotificationKey, useNotificationStates, 
 import type { AppNotification } from "./notifications";
 import { supabase } from "./supabase";
 import { CloudAccess } from "./CloudAccess";
-import { OrderPrintable, OrderWorkspace } from "./OrderWorkspace";
+import { ActivityEditor, OrderPrintable, OrderWorkspace } from "./OrderWorkspace";
 import { OrderBillingModal } from "./OrderBillingModal";
 import { pendingBillingValues, reverseOrderBilling, serviceOrderInvoices } from "./finance";
 import { ReportSettingsPanel } from "./ReportSettingsPanel";
@@ -698,11 +702,10 @@ export default function App() {
       return changeQuoteStatus(current, id, next, quoteApprovalActor(cloud.userId, cloud.email));
     }, "Situação do orçamento atualizada.");
   }
-  function orderStatus(id: string, next: OrderStatus) {
-    act(
-      (current) => changeOrderStatus(current, id, next),
-      "Situação da OS atualizada.",
-    );
+  function orderActivity(id: string, activity: Activity) {
+    commit((current) => appendActivity(current, id, activity));
+    setNotice(activity.kind === "Check-out" ? "Check-out registrado e OS finalizada." : `${activity.kind} registrado.`);
+    setError("");
   }
   function orderSituationChange(id: string, next: OrderSituation) {
     act((current) => changeOrderSituation(current, id, next), `Situação da OS alterada para ${next}.`);
@@ -2110,7 +2113,7 @@ export default function App() {
           error={error}
           onClose={() => setDetail(null)}
           onEdit={() => openEditor("order", activeOrder.id)}
-          onStatus={(next) => orderStatus(activeOrder.id, next)}
+          onActivity={(activity) => orderActivity(activeOrder.id, activity)}
           onSituation={(next) => orderSituationChange(activeOrder.id, next)}
           onMore={() => openFullOrder(activeOrder.id)}
         />
@@ -2181,7 +2184,7 @@ function OrderDetail({
   error,
   onClose,
   onEdit,
-  onStatus,
+  onActivity,
   onSituation,
   onMore,
 }: {
@@ -2190,12 +2193,15 @@ function OrderDetail({
   error: string;
   onClose: () => void;
   onEdit: () => void;
-  onStatus: (next: OrderStatus) => void;
+  onActivity: (activity: Activity) => void;
   onSituation: (next: OrderSituation) => void;
   onMore: () => void;
 }) {
+  const [activityKind, setActivityKind] = useState<Activity["kind"] | null>(null);
   const client = data.clients.find((item) => item.id === order.clientId)!;
   const details = getOrderDetails(order);
+  const allowed = allowedActivities(details.activities);
+  const pending = orderPending(order);
   const equipment = data.equipment.find(
     (item) => item.id === order.equipmentId,
   );
@@ -2268,25 +2274,23 @@ function OrderDetail({
               ))}
             </select>
           </label>
-          {order.status === "Aberta" && (
+          {order.status !== "Finalizada" && allowed.filter((kind) => kind !== "Deslocamento").map((kind) => (
             <button
+              key={kind}
+              type="button"
               className="button primary"
-              onClick={() => onStatus("Em atendimento")}
+              disabled={kind === "Check-out" && pending.length > 0}
+              title={kind === "Check-out" && pending.length ? `Resolva as pendências antes do check-out: ${pending.map((item) => item.title).join(", ")}` : undefined}
+              onClick={() => setActivityKind(kind)}
             >
-              <Wrench size={17} />
-              Iniciar atendimento
+              {kind === "Pausa" ? <Pause size={17} /> : kind === "Check-out" ? <Check size={17} /> : <Play size={17} />}
+              {kind === "Check-in" ? "Check-in · Iniciar tarefa" : kind === "Check-out" ? "Check-out · Finalizar tarefa" : kind}
             </button>
-          )}
-          {order.status === "Em atendimento" && (
-            <button
-              className="button primary"
-              onClick={() => onStatus("Finalizada")}
-            >
-              <Check size={17} />
-              Finalizar OS
-            </button>
-          )}
+          ))}
         </div>
+        {order.status !== "Finalizada" && allowed.includes("Check-out") && pending.length > 0 && (
+          <p className="muted document-controls">Pendências antes do check-out: {pending.map((item) => item.title).join(", ")}. Resolva em "Mais informações".</p>
+        )}
         <div className="history">
           <h3>Histórico</h3>
           {order.history.length ? (
@@ -2315,6 +2319,19 @@ function OrderDetail({
           Editar OS
         </button>
       </footer>
+      {activityKind && (
+        <ActivityEditor
+          order={order}
+          clientAddress={client.address}
+          allowed={allowed}
+          initialKind={activityKind}
+          onClose={() => setActivityKind(null)}
+          onSave={(activity) => {
+            onActivity(activity);
+            setActivityKind(null);
+          }}
+        />
+      )}
     </Modal>
   );
 }
