@@ -9,7 +9,7 @@ import {
 } from "./contractCharges";
 import { saveBankAccount, settleFinanceEntry } from "./finance";
 import { changeMaintenanceContractStatus, saveMaintenanceContract } from "./maintenanceContracts";
-import { MaintenanceContractsPanel } from "./MaintenanceContractsPanel";
+import { ContractDetails, MaintenanceContractsPanel } from "./MaintenanceContractsPanel";
 import { nfseTotals } from "./serviceInvoices";
 import { SalesChargesPanel } from "./SalesChargesPanel";
 import { saveNfseTaxSet } from "./nfseTaxSets";
@@ -93,13 +93,17 @@ describe("cobranças de contratos", () => {
     expect(removed.finance.entries.find((item) => item.id === charge.entryId)!.canceled).toBe(true);
   });
 
-  it("lista contratos com cobrança, parcelas pagas e menu de ações", () => {
-    const html = renderToStaticMarkup(<MaintenanceContractsPanel data={fixture()} commit={() => {}} onSuccess={() => {}} />);
+  it("lista contratos minimizados (cliente e máquinas) e detalha ao abrir", () => {
+    const data = fixture();
+    const html = renderToStaticMarkup(<MaintenanceContractsPanel data={data} commit={() => {}} onSuccess={() => {}} />);
     expect(html).toContain("CT-1 · Manutenção mensal");
-    expect(html).toContain("Parcelas pagas");
-    expect(html).toContain("0/12");
-    expect(html).toContain("Mensal · dia 10");
+    expect(html).toContain("Máquinas");
+    expect(html).not.toContain("Parcelas pagas");
     expect(html).toContain("Gerar cobranças");
+    const details = renderToStaticMarkup(<ContractDetails data={data} item={data.maintenanceContracts[0]} today="2026-01-01" />);
+    expect(details).toContain("Parcelas pagas");
+    expect(details).toContain("0/12");
+    expect(details).toContain("Mensal · dia 10");
   });
 
   it("mostra a tela de cobranças do mês com conta, situação e ações", () => {

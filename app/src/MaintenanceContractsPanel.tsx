@@ -36,6 +36,7 @@ export function MaintenanceContractsPanel({ data, commit, onSuccess }: {
   const [receiptTarget, setReceiptTarget] = useState<MaintenanceContract | null>(null);
   const [generateFor, setGenerateFor] = useState<string[] | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
+  const [detailId, setDetailId] = useState("");
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("Todos");
   const [newType, setNewType] = useState(false);
@@ -48,6 +49,7 @@ export function MaintenanceContractsPanel({ data, commit, onSuccess }: {
       `${item.name} ${contractBillingOf(item).number} ${item.coverage} ${item.id} ${data.clients.find((client) => client.id === item.clientId)?.name ?? ""}`
         .toLocaleLowerCase("pt-BR").includes(query.toLocaleLowerCase("pt-BR"));
   });
+  const detail = data.maintenanceContracts.find((item) => item.id === detailId);
   const allSelected = contracts.length > 0 && contracts.every((item) => selected.includes(item.id));
 
   function actions(item: MaintenanceContract): DropdownAction[] {
@@ -118,35 +120,20 @@ export function MaintenanceContractsPanel({ data, commit, onSuccess }: {
       <thead><tr>
         <th><input type="checkbox" aria-label="Selecionar todos os contratos" checked={allSelected}
           onChange={(event) => setSelected(event.target.checked ? contracts.map((item) => item.id) : [])} /></th>
-        <th>Contrato / cliente</th><th>Equipamentos cobertos</th><th>Valor / vencimento</th><th>Vigência / visitas</th><th>Parcelas pagas</th><th>Contas em aberto</th><th>Situação / histórico</th><th>Ações</th>
+        <th>Cliente</th><th>Máquinas</th><th>Situação</th><th>Ações</th>
       </tr></thead>
       <tbody>{contracts.map((item) => {
-        const billing = contractBillingOf(item);
-        const stats = contractChargeStats(data, item);
+        const clientName = data.clients.find((client) => client.id === item.clientId)?.name ?? "Cliente indisponível";
         return <tr key={item.id}>
           <td><input type="checkbox" aria-label={`Selecionar ${item.name}`} checked={selected.includes(item.id)}
             onChange={(event) => setSelected((current) => event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id))} /></td>
-          <td><strong>{contractLabel(item)}</strong><small>{data.clients.find((client) => client.id === item.clientId)?.name ?? "Cliente indisponível"}</small>
-            <small>{item.coverage}</small>
-            {item.signedAttachment && <small><a href={item.signedAttachment.data} download={item.signedAttachment.name}>
-              Contrato assinado: {item.signedAttachment.name}</a></small>}
-            <small>{item.id}</small></td>
-          <td>{item.equipmentIds.map((id) => {
-            const equipment = data.equipment.find((unit) => unit.id === id);
-            return equipment ? `${equipment.assetCode ?? equipment.serial} · ${equipment.name}` : "Equipamento indisponível";
-          }).join("; ")}</td>
-          <td>{currency(item.monthlyAmount)}<small>{billing.periodicity} · dia {billing.dueDay}</small>
-            <small>Previsto: {currency(contractExpectedTotal(item))}</small></td>
-          <td>{displayDate(item.startsOn)} até {displayDate(item.endsOn)}<small>{intervalLabel(item)}</small>
-            <small>Próximas visitas: {plannedMaintenanceVisits(item, today, item.endsOn < shiftDay(today, 365) ? item.endsOn : shiftDay(today, 365))
-              .slice(0, 3).map(displayDate).join(", ") || "nenhuma"}</small></td>
-          <td>{stats.paid}/{stats.installments}</td>
-          <td>{stats.open}{stats.open > 0 && <small>{currency(stats.openAmount)}</small>}</td>
-          <td>{maintenanceContractStatus(item, today)}<details><summary>Histórico ({item.events.length})</summary>
-            <p>Cadastrado: {item.createdAt}</p>
-            {item.events.map((event, index) => <p key={`${event.at}-${index}`}>{event.at} · {event.status} · {event.reason}</p>)}
-          </details></td>
-          <td><DropdownMenu accessibleLabel={`Mais ações: ${item.name}`} actions={actions(item)} /></td>
+          <td><button type="button" className="record-link" aria-label={`Abrir contrato de ${clientName}`} onClick={() => setDetailId(item.id)}>
+            <strong>{clientName}</strong></button><small>{contractLabel(item)}</small></td>
+          <td>{item.equipmentIds.length}</td>
+          <td>{maintenanceContractStatus(item, today)}</td>
+          <td><DropdownMenu accessibleLabel={`Mais ações: ${item.name}`} actions={[
+            { label: "Abrir contrato", icon: FileText, onSelect: () => setDetailId(item.id) }, ...actions(item),
+          ]} /></td>
         </tr>;
       })}</tbody>
     </table>{!contracts.length && <Empty title="Nenhum contrato encontrado" />}
@@ -169,7 +156,48 @@ export function MaintenanceContractsPanel({ data, commit, onSuccess }: {
     {generateFor && <GenerateChargesModal data={data} contractIds={generateFor} onClose={() => setGenerateFor(null)}
       onDone={(message) => { setGenerateFor(null); setSelected([]); onSuccess(message); }} commit={commit} />}
     {receiptTarget && <ReceiptModal data={data} contract={receiptTarget} onClose={() => setReceiptTarget(null)} />}
+    {detail && <Modal title={`Contrato · ${data.clients.find((client) => client.id === detail.clientId)?.name ?? detail.name}`} wide
+      onClose={() => setDetailId("")}>
+      <div className="modal-body"><ContractDetails data={data} item={detail} today={today} /></div>
+      <footer className="modal-footer">
+        <DropdownMenu accessibleLabel={`Mais ações: ${detail.name}`} actions={actions(detail).map((action) => ({
+          ...action, onSelect: () => { setDetailId(""); action.onSelect(); },
+        }))} />
+        <button type="button" className="button primary" onClick={() => setDetailId("")}>Fechar</button>
+      </footer>
+    </Modal>}
   </section>;
+}
+
+export function ContractDetails({ data, item, today }: { data: Database; item: MaintenanceContract; today: string }) {
+  const billing = contractBillingOf(item);
+  const stats = contractChargeStats(data, item);
+  const visits = plannedMaintenanceVisits(item, today, item.endsOn < shiftDay(today, 365) ? item.endsOn : shiftDay(today, 365))
+    .slice(0, 3).map(displayDate).join(", ") || "nenhuma";
+  return <>
+    <div className="detail-grid">
+      <div><small>Contrato</small><strong>{contractLabel(item)}</strong><span>{item.coverage}</span>
+        {item.signedAttachment && <span><a href={item.signedAttachment.data} download={item.signedAttachment.name}>
+          Contrato assinado: {item.signedAttachment.name}</a></span>}
+        <span>{item.id}</span></div>
+      <div><small>Valor / vencimento</small><strong>{currency(item.monthlyAmount)}</strong>
+        <span>{billing.periodicity} · dia {billing.dueDay}</span><span>Previsto: {currency(contractExpectedTotal(item))}</span></div>
+      <div><small>Vigência / visitas</small><strong>{displayDate(item.startsOn)} até {displayDate(item.endsOn)}</strong>
+        <span>{intervalLabel(item)}</span><span>Próximas visitas: {visits}</span></div>
+      <div><small>Parcelas pagas</small><strong>{stats.paid}/{stats.installments}</strong></div>
+      <div><small>Contas em aberto</small><strong>{stats.open}</strong>{stats.open > 0 && <span>{currency(stats.openAmount)}</span>}</div>
+      <div><small>Situação</small><strong>{maintenanceContractStatus(item, today)}</strong></div>
+    </div>
+    <h3>Equipamentos cobertos ({item.equipmentIds.length})</h3>
+    <ul>{item.equipmentIds.map((id) => {
+      const equipment = data.equipment.find((unit) => unit.id === id);
+      return <li key={id}>{equipment ? `${equipment.assetCode ?? equipment.serial} · ${equipment.name}` : "Equipamento indisponível"}</li>;
+    })}</ul>
+    <details><summary>Histórico ({item.events.length})</summary>
+      <p>Cadastrado: {item.createdAt}</p>
+      {item.events.map((event, index) => <p key={`${event.at}-${index}`}>{event.at} · {event.status} · {event.reason}</p>)}
+    </details>
+  </>;
 }
 
 function GenerateChargesModal({ data, contractIds, commit, onClose, onDone }: {

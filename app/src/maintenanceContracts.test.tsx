@@ -5,7 +5,7 @@ import type { MaintenanceContract } from "./domain";
 import { billingItemSnapshots, splitBillingValues } from "./finance";
 import { addMaintenanceContractCharge, changeMaintenanceContractStatus, clientMaintenanceEquipment, maintenanceContractLifecycle, maintenanceContractStatus,
   maintenanceVisitAlerts, plannedMaintenanceVisits, saveMaintenanceContract, saveMaintenanceEquipmentType } from "./maintenanceContracts";
-import { MaintenanceContractsPanel } from "./MaintenanceContractsPanel";
+import { ContractDetails, MaintenanceContractsPanel } from "./MaintenanceContractsPanel";
 
 const contract: MaintenanceContract = {
   id: "contract-1",
@@ -48,7 +48,7 @@ describe("contratos de manutenção", () => {
     };
     const data = saveMaintenanceContract(fixture(), { ...contract, signedAttachment }, true);
     expect(validateDatabase(JSON.parse(JSON.stringify(data))).maintenanceContracts[0].signedAttachment).toEqual(signedAttachment);
-    const html = renderToStaticMarkup(<MaintenanceContractsPanel data={data} commit={() => {}} onSuccess={() => {}} />);
+    const html = renderToStaticMarkup(<ContractDetails data={data} item={data.maintenanceContracts[0]} today="2026-01-01" />);
     expect(html).toContain("Contrato assinado: contrato-assinado.pdf");
     expect(html).toContain('download="contrato-assinado.pdf"');
     expect(() => saveMaintenanceContract(fixture(), {
