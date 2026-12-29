@@ -4,7 +4,7 @@ import { demoDatabase, getOrderDetails, orderValues, validateDatabase } from "./
 import type { MaintenanceContract } from "./domain";
 import { billingItemSnapshots, splitBillingValues } from "./finance";
 import { addMaintenanceContractCharge, changeMaintenanceContractStatus, clientMaintenanceEquipment, maintenanceContractLifecycle, maintenanceContractStatus,
-  maintenanceVisitAlerts, plannedMaintenanceVisits, saveMaintenanceContract, saveMaintenanceEquipmentType } from "./maintenanceContracts";
+  maintenanceVisitAlerts, plannedMaintenanceVisits, saveMaintenanceContract, saveMaintenanceEquipmentType, updateMaintenanceContract } from "./maintenanceContracts";
 import { ContractDetails, MaintenanceContractsPanel } from "./MaintenanceContractsPanel";
 
 const contract: MaintenanceContract = {
@@ -27,6 +27,22 @@ function fixture() {
 }
 
 describe("contratos de manutenção", () => {
+  it("edita contrato preservando cliente e histórico e bloqueia mudanças que invalidam OS já cobradas", () => {
+    const data = saveMaintenanceContract(fixture(), contract, true);
+    const edited = updateMaintenanceContract(data, {
+      ...contract, clientId: "outro", name: "Manutenção revisada", coverage: "Nova cobertura.", monthlyAmount: 30000, endsOn: "2027-06-30",
+      events: [{ at: "x", status: "Suspenso", reason: "forjado" }] as unknown as MaintenanceContract["events"],
+    }).maintenanceContracts[0];
+    expect(edited).toMatchObject({ name: "Manutenção revisada", coverage: "Nova cobertura.", monthlyAmount: 30000, endsOn: "2027-06-30",
+      clientId: contract.clientId, events: [], createdAt: contract.createdAt });
+    const order = data.orders[0];
+    const billed = { ...data, orders: data.orders.map((item) => item.id === order.id
+      ? { ...item, details: addMaintenanceContractCharge(getOrderDetails(item), contract) } : item) };
+    expect(() => updateMaintenanceContract(billed, { ...contract, monthlyAmount: 30000 })).toThrow("O valor não pode mudar");
+    expect(() => updateMaintenanceContract(billed, { ...contract, startsOn: "2027-01-01", endsOn: "2027-12-31" })).toThrow("continuar cobrindo");
+    expect(updateMaintenanceContract(billed, { ...contract, coverage: "Ajustada." }).maintenanceContracts[0].coverage).toBe("Ajustada.");
+  });
+
   it("cadastra contrato confirmado para cliente ativo e unidades vinculadas, sem gerar OS ou financeiro", () => {
     const source = fixture(), data = saveMaintenanceContract(source, contract, true);
     expect(source.maintenanceContracts).toEqual([]);
@@ -51,6 +67,7 @@ describe("contratos de manutenção", () => {
     const html = renderToStaticMarkup(<ContractDetails data={data} item={data.maintenanceContracts[0]} today="2026-01-01" />);
     expect(html).toContain("Contrato assinado: contrato-assinado.pdf");
     expect(html).toContain('download="contrato-assinado.pdf"');
+    expect(html).toContain("Observações");
     expect(() => saveMaintenanceContract(fixture(), {
       ...contract, signedAttachment: { ...signedAttachment, size: 500_001 },
     }, true)).toThrow();

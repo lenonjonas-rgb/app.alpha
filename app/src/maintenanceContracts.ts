@@ -115,6 +115,31 @@ export function saveMaintenanceContract(data: Database, input: MaintenanceContra
   return validateDatabase({ ...data, maintenanceContracts: [...data.maintenanceContracts, contract] });
 }
 
+/** Edita um contrato existente preservando identificação, cliente, histórico e data de cadastro. */
+export function updateMaintenanceContract(data: Database, input: MaintenanceContract) {
+  const current = data.maintenanceContracts.find((item) => item.id === input.id);
+  if (!current) throw new Error("Contrato não encontrado.");
+  if (maintenanceContractLifecycle(current) === "Cancelado") throw new Error("Contrato cancelado não pode ser editado.");
+  if (!input.equipmentIds.length) throw new Error("Selecione ao menos uma unidade/equipamento coberto.");
+  const contract = maintenanceContractSchema.parse({
+    ...input, clientId: current.clientId, createdAt: current.createdAt, events: current.events,
+  });
+  const linkedEquipmentIds = new Set(clientMaintenanceEquipment(data, contract.clientId).map((item) => item.id));
+  if (new Set(contract.equipmentIds).size !== contract.equipmentIds.length ||
+    contract.equipmentIds.some((id) => !linkedEquipmentIds.has(id) && !current.equipmentIds.includes(id)))
+    throw new Error("Selecione somente unidades/equipamentos vinculados ao cliente.");
+  const billedOrders = data.orders.filter((order) => order.details?.maintenanceContract?.id === contract.id);
+  if (billedOrders.length && contract.monthlyAmount !== current.monthlyAmount)
+    throw new Error(`O valor não pode mudar: ${billedOrders.map((order) => order.code).join(", ")} já cobra(m) este contrato. Clone o contrato com o novo valor.`);
+  const outside = billedOrders.filter((order) => order.date < contract.startsOn || order.date > contract.endsOn ||
+    ![order.equipmentId, ...(order.details?.equipmentIds ?? [])].some((id) => contract.equipmentIds.includes(id)));
+  if (outside.length)
+    throw new Error(`A vigência ou os equipamentos precisam continuar cobrindo ${outside.map((order) => order.code).join(", ")}, já cobrada(s) por este contrato.`);
+  return validateDatabase({
+    ...data, maintenanceContracts: data.maintenanceContracts.map((item) => item.id === contract.id ? contract : item),
+  });
+}
+
 export function addMaintenanceContractCharge(details: OrderDetails, contract: MaintenanceContract): OrderDetails {
   if (details.maintenanceContract) throw new Error("Esta OS já tem um contrato vinculado.");
   return {

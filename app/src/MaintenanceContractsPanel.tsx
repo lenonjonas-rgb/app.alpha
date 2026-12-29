@@ -15,7 +15,7 @@ import {
 } from "./contractCharges";
 import {
   changeMaintenanceContractStatus, clientMaintenanceEquipment, maintenanceContractLifecycle, maintenanceContractStatus, plannedMaintenanceVisits,
-  saveMaintenanceContract, saveMaintenanceEquipmentType,
+  saveMaintenanceContract, saveMaintenanceEquipmentType, updateMaintenanceContract,
 } from "./maintenanceContracts";
 import type { MaintenanceContractLifecycle } from "./maintenanceContracts";
 import { prepareAttachment } from "./mobile";
@@ -24,7 +24,8 @@ import { preferenceToggle } from "./preferences";
 import { errorMessage } from "./useDatabase";
 
 type Commit = (update: (current: Database) => Database) => void;
-type Editor = { mode: "new"; source?: MaintenanceContract } | { mode: "status"; item: MaintenanceContract; status: MaintenanceContractLifecycle };
+type Editor = { mode: "new"; source?: MaintenanceContract } | { mode: "edit"; item: MaintenanceContract }
+  | { mode: "status"; item: MaintenanceContract; status: MaintenanceContractLifecycle };
 
 const lifecycleOptions: MaintenanceContractLifecycle[] = ["Ativo", "Suspenso", "Isento", "Avaliação"];
 
@@ -56,6 +57,7 @@ export function MaintenanceContractsPanel({ data, commit, onSuccess }: {
     const lifecycle = maintenanceContractLifecycle(item);
     const cancelled = lifecycle === "Cancelado";
     return [
+      { label: "Editar contrato", icon: Pencil, disabled: cancelled, onSelect: () => setEditor({ mode: "edit", item }) },
       { label: "Editar cobrança", icon: Pencil, disabled: cancelled, onSelect: () => setBillingTarget(item) },
       { label: "Gerar cobranças", icon: CalendarPlus, disabled: lifecycle !== "Ativo", hint: lifecycle !== "Ativo" ? "somente ativos" : undefined,
         onSelect: () => setGenerateFor([item.id]) },
@@ -139,7 +141,7 @@ export function MaintenanceContractsPanel({ data, commit, onSuccess }: {
     </table>{!contracts.length && <Empty title="Nenhum contrato encontrado" />}
     {preferenceToggle(data.settings.preferences, "contratos.exibirTotais") && contracts.length > 0 &&
       <ListTotals count={contracts.length} amount={contracts.reduce((sum, item) => sum + item.monthlyAmount, 0)} />}</div>
-    <p>Cobertura, valor e intervalo são preservados após o cadastro; a cobrança (vencimento, periodicidade, desconto, nota e OS) pode ser ajustada em "Editar cobrança". Para mudar a cobertura ou o valor, encerre este contrato e cadastre outro (use "Clonar contrato").</p>
+    <p>A cobertura, o valor, a vigência e os equipamentos podem ser alterados em "Editar contrato"; a cobrança (vencimento, periodicidade, desconto, nota e OS) em "Editar cobrança". O valor não muda se já houver OS cobrando o contrato: nesse caso, use "Clonar contrato".</p>
     {editor && <ContractEditor data={data} editor={editor} onClose={() => setEditor(null)} onSave={(update) => {
       commit(update);
       setEditor(null);
@@ -163,6 +165,9 @@ export function MaintenanceContractsPanel({ data, commit, onSuccess }: {
         <DropdownMenu accessibleLabel={`Mais ações: ${detail.name}`} actions={actions(detail).map((action) => ({
           ...action, onSelect: () => { setDetailId(""); action.onSelect(); },
         }))} />
+        {maintenanceContractLifecycle(detail) !== "Cancelado" &&
+          <button type="button" className="button secondary" onClick={() => { setDetailId(""); setEditor({ mode: "edit", item: detail }); }}>
+            <Pencil size={16} />Editar contrato</button>}
         <button type="button" className="button primary" onClick={() => setDetailId("")}>Fechar</button>
       </footer>
     </Modal>}
@@ -193,6 +198,8 @@ export function ContractDetails({ data, item, today }: { data: Database; item: M
       const equipment = data.equipment.find((unit) => unit.id === id);
       return <li key={id}>{equipment ? `${equipment.assetCode ?? equipment.serial} · ${equipment.name}` : "Equipamento indisponível"}</li>;
     })}</ul>
+    <h3>Observações</h3>
+    <p className="preserve-lines">{billing.notes || "Nenhuma observação registrada."}</p>
     <details><summary>Histórico ({item.events.length})</summary>
       <p>Cadastrado: {item.createdAt}</p>
       {item.events.map((event, index) => <p key={`${event.at}-${index}`}>{event.at} · {event.status} · {event.reason}</p>)}
@@ -352,41 +359,54 @@ function intervalLabel(item: MaintenanceContract) {
 function ContractEditor({ data, editor, onClose, onSave }: {
   data: Database; editor: Editor; onClose: () => void; onSave: Commit;
 }) {
-  const source = editor.mode === "new" ? editor.source : undefined;
-  const [clientId, setClientId] = useState(editor.mode === "new" ? source?.clientId ?? "" : editor.item.clientId);
+  const source = editor.mode === "new" ? editor.source : editor.mode === "edit" ? editor.item : undefined;
+  const editing = editor.mode === "edit";
+  const showForm = editor.mode !== "status";
+  const [clientId, setClientId] = useState(source?.clientId ?? (editor.mode === "status" ? editor.item.clientId : ""));
   const [selectedEquipmentIds, setSelectedEquipmentIds] = useState<string[]>(source?.equipmentIds ?? []);
   const [visitInterval, setVisitInterval] = useState<MaintenanceContract["visitInterval"]>(source?.visitInterval ?? { kind: "Mensal" });
-  const [billing, setBilling] = useState<ContractBilling>(() => contractBilling(source ? { ...contractBillingOf(source), number: "" } : undefined));
-  const [signedAttachment, setSignedAttachment] = useState<Attachment | null>(null);
+  const [billing, setBilling] = useState<ContractBilling>(() => contractBilling(source
+    ? editing ? contractBillingOf(source) : { ...contractBillingOf(source), number: "" } : undefined));
+  const [signedAttachment, setSignedAttachment] = useState<Attachment | null>(editing ? source?.signedAttachment ?? null : null);
   const [uploadingAttachment, setUploadingAttachment] = useState(false);
   const [error, setError] = useState("");
-  const clientEquipment = clientMaintenanceEquipment(data, clientId);
-  const title = editor.mode === "new" ? source ? `Clonar contrato ${source.name}` : "Cadastrar contrato de manutenção" : "Alterar situação do contrato";
+  const clientEquipment = [
+    ...clientMaintenanceEquipment(data, clientId),
+    ...(editing ? data.equipment.filter((unit) => source!.equipmentIds.includes(unit.id) &&
+      !clientMaintenanceEquipment(data, clientId).some((item) => item.id === unit.id)) : []),
+  ];
+  const title = editor.mode === "new" ? source ? `Clonar contrato ${source.name}` : "Cadastrar contrato de manutenção"
+    : editing ? `Editar contrato ${source!.name}` : "Alterar situação do contrato";
   return <Modal title={title} onClose={onClose} wide><form onSubmit={(event) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget), text = (key: string) => String(form.get(key) ?? "").trim();
     try {
-      if (editor.mode === "new") {
+      if (editor.mode === "new" || editor.mode === "edit") {
         const equipmentIds = form.getAll("equipmentIds").map(String);
         if (!equipmentIds.length) throw new Error("Selecione ao menos uma unidade/equipamento vinculado ao cliente.");
+        const base: Partial<MaintenanceContract> = editor.mode === "edit" ? { ...editor.item, signedAttachment: undefined } : {};
         const contract: MaintenanceContract = {
-          id: makeId(), name: text("name"), clientId, equipmentTypeIds: [], equipmentIds, coverage: text("coverage"),
+          id: makeId(), createdAt: new Date().toISOString(), events: [], equipmentTypeIds: [], ...base,
+          name: text("name"), clientId, equipmentIds, coverage: text("coverage"),
           startsOn: text("startsOn"), endsOn: text("endsOn"), monthlyAmount: Math.round(Number(text("monthlyAmount")) * 100),
-          visitInterval, createdAt: new Date().toISOString(), events: [], billing,
+          visitInterval, billing,
           ...(signedAttachment ? { signedAttachment } : {}),
         };
-        onSave((current) => updateContractBilling(saveMaintenanceContract(current, contract, text("confirmed") === "on"), contract.id, billing));
+        if (text("confirmed") !== "on") throw new Error("Confirme os dados do contrato.");
+        onSave((current) => updateContractBilling(editor.mode === "edit"
+          ? updateMaintenanceContract(current, contract)
+          : saveMaintenanceContract(current, contract, true), contract.id, billing));
       } else onSave((current) => changeMaintenanceContractStatus(current, editor.item, editor.status, text("reason"), text("confirmed") === "on"));
     } catch (cause) { setError(errorMessage(cause)); }
   }}>
     <div className="modal-body"><div className="form-grid">
       {error && <p className="error-message full" role="alert">{error}</p>}
-      {editor.mode === "new" ? <>
+      {showForm ? <>
         <label className="field">Nome / referência *
-          <input name="name" required maxLength={160} defaultValue={source ? `${source.name} (cópia)`.slice(0, 160) : undefined} />
+          <input name="name" required maxLength={160} defaultValue={source ? editing ? source.name : `${source.name} (cópia)`.slice(0, 160) : undefined} />
         </label>
         <label className="field">Cliente *
-          <select required value={clientId} onChange={(event) => {
+          <select required disabled={editing} value={clientId} onChange={(event) => {
             const nextClientId = event.target.value;
             setClientId(nextClientId);
             setSelectedEquipmentIds(clientMaintenanceEquipment(data, nextClientId).map((unit) => unit.id));
@@ -471,6 +491,6 @@ function ContractEditor({ data, editor, onClose, onSave }: {
       <label className="checkbox-field full"><input type="checkbox" name="confirmed" required />Confirmo os dados e a alteração solicitada.</label>
     </div></div>
     <div className="modal-footer"><button type="button" className="button secondary" onClick={onClose}>Voltar</button>
-      <button className="button primary" disabled={uploadingAttachment}>{editor.mode === "new" ? "Cadastrar contrato" : "Confirmar alteração"}</button></div>
+      <button className="button primary" disabled={uploadingAttachment}>{editor.mode === "new" ? "Cadastrar contrato" : editing ? "Salvar contrato" : "Confirmar alteração"}</button></div>
   </form></Modal>;
 }
