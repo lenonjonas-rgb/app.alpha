@@ -17,8 +17,10 @@ export function EquipmentBrandCatalog({ data, commit, query = "" }: { data: Data
   const [draft, setDraft] = useState<Draft | null>(null);
   const [brandsOpen, setBrandsOpen] = useState(false);
   const [archived, setArchived] = useState(false);
+  const [brandFilter, setBrandFilter] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("*");
   const [error, setError] = useState("");
-  const rows = catalogRows(data, query, archived);
+  const rows = catalogRows(data, query, archived, { brandId: brandFilter, category: categoryFilter });
   const issuers = issuerNames(data);
   const catalogIssuers = proposalIssuers(data);
   async function act(update: (current: Database) => Database) {
@@ -44,8 +46,25 @@ export function EquipmentBrandCatalog({ data, commit, query = "" }: { data: Data
       </div>
     </div>
     {error && !draft && !brandsOpen && <p className="error-message" role="alert">{error}</p>}
-    <label className="checkbox-field"><input type="checkbox" checked={archived} onChange={(event) => setArchived(event.target.checked)} />Mostrar arquivados</label>
-    {rows.length ? <div className="table-scroll"><table aria-label="Cadastro de equipamentos">
+    <div className="toolbar-filters">
+      <select aria-label="Filtrar por marca" value={brandFilter} onChange={(event) => setBrandFilter(event.target.value)}>
+        <option value="">Todas as marcas</option>
+        {data.equipmentBrands.filter((brand) => data.equipmentModels.some((model) => model.brandId === brand.id))
+          .toSorted((a, b) => a.name.localeCompare(b.name, "pt-BR"))
+          .map((brand) => <option key={brand.id} value={brand.id}>{brand.name}{brand.archived ? " (arquivada)" : ""}</option>)}
+      </select>
+      <select aria-label="Filtrar por categoria" value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}>
+        <option value="*">Todas as categorias</option>
+        {[...new Set(data.equipmentModels.map((model) => model.category))]
+          .map((value) => ({ value, label: value ? categoryLabels.get(value) ?? value : "Sem categoria" }))
+          .toSorted((a, b) => a.label.localeCompare(b.label, "pt-BR"))
+          .map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+      </select>
+      {(brandFilter || categoryFilter !== "*") &&
+        <button className="text-button" onClick={() => { setBrandFilter(""); setCategoryFilter("*"); }}>Limpar filtros</button>}
+      <label className="checkbox-field"><input type="checkbox" checked={archived} onChange={(event) => setArchived(event.target.checked)} />Mostrar arquivados</label>
+    </div>
+    {rows.length ? <><p>{rows.length} equipamento(s) exibido(s).</p><div className="table-scroll"><table aria-label="Cadastro de equipamentos">
       <thead><tr><th>Código</th><th>Equipamento</th><th>Marca / linha</th><th>Categoria</th><th>Fornecedor</th><th>Montagem / unidade</th><th>Ações</th></tr></thead>
       <tbody>{rows.map(({ model, brand, brandArchived, supplier }) => <tr key={model.id}>
         <td className="equipment-code">{model.code || "—"}</td>
@@ -60,7 +79,7 @@ export function EquipmentBrandCatalog({ data, commit, query = "" }: { data: Data
             onClick={() => void act((current) => saveEquipmentModel(current, { ...model, archived: !model.archived }))}>{model.archived ? "Restaurar" : "Arquivar"}</button>}
         </div></td>
       </tr>)}</tbody>
-    </table></div> : <p>{data.equipmentModels.length ? "Nenhum equipamento encontrado." : "Nenhum equipamento cadastrado. Use \"Novo equipamento\" ou importe uma proposta."}</p>}
+    </table></div></> : <p>{data.equipmentModels.length ? "Nenhum equipamento encontrado." : "Nenhum equipamento cadastrado. Use \"Novo equipamento\" ou importe uma proposta."}</p>}
     {draft && <Modal title={data.equipmentModels.some((item) => item.id === draft.id) ? "Editar equipamento" : "Novo equipamento"} onClose={() => setDraft(null)}>
       <form onSubmit={async (event) => {
         event.preventDefault();

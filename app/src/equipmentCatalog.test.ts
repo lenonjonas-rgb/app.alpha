@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { convertQuote, demoDatabase, getOrderDetails, replicateOrder, validateDatabase } from "./domain";
-import { saveEquipmentBrand, saveEquipmentModel, selectEquipmentModel } from "./equipmentCatalogData";
+import { catalogRows, saveEquipmentBrand, saveEquipmentModel, selectEquipmentModel } from "./equipmentCatalogData";
 import { mobileSnapshotSchema } from "./mobile";
 import { archiveQuestionnaire, equipmentDefaultQuestionnaire, orderEquipmentQuestionnaires, saveQuestionnaire } from "./questionnaires";
 import { questionnaireDisplaySchema } from "./questionnaireSchema";
@@ -12,6 +12,17 @@ function fixture() {
 }
 
 describe("catálogo de marcas e modelos", () => {
+  it("filtra o cadastro por marca e categoria junto com a busca", () => {
+    let data = saveEquipmentBrand(fixture(), { id: "brand-2", name: "Outra", archived: false });
+    data = saveEquipmentModel(data, { id: "model-2", brandId: "brand-2", name: "Leg press", category: "Musculação", notes: "", archived: false });
+    data = saveEquipmentModel(data, { id: "model-3", brandId: "brand", name: "Item XYZ", category: "", notes: "", archived: false });
+    const ids = (filters: { brandId?: string; category?: string }, query = "") => catalogRows(data, query, false, filters).map((row) => row.model.id);
+    expect(ids({ brandId: "brand" })).toEqual(["model", "model-3"]);
+    expect(ids({ category: "Musculação" })).toEqual(["model-2"]);
+    expect(ids({ category: "" })).toEqual(["model-3"]);
+    expect(ids({ brandId: "brand", category: "*" }, "esteira")).toEqual(["model"]);
+    expect(ids({ brandId: "brand-2", category: "Cardio" })).toEqual([]);
+  });
   it("sugere o padrão atual do modelo para unidades antigas e permite troca apenas na OS", () => {
     let data = fixture();
     const template = { id: "inspection", title: "Preventiva Esteiras", revision: 1, archived: false, requiredForCheckout: false,

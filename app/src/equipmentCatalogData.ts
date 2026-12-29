@@ -54,7 +54,7 @@ export function issuerNames(data: Database) {
   ]);
 }
 
-export function catalogRows(data: Database, query: string, archived: boolean) {
+export function catalogRows(data: Database, query: string, archived: boolean, filters: { brandId?: string; category?: string } = {}) {
   const brands = new Map(data.equipmentBrands.map((item) => [item.id, item]));
   const issuers = issuerNames(data);
   const search = proposalSearchKey(query);
@@ -62,6 +62,8 @@ export function catalogRows(data: Database, query: string, archived: boolean) {
     const brand = brands.get(model.brandId);
     return { model, brand: brand?.name ?? "", brandArchived: !!brand?.archived, supplier: model.supplier ? issuers.get(model.supplier) ?? "" : "" };
   }).filter((row) => (row.model.archived || row.brandArchived) === archived &&
+    (!filters.brandId || row.model.brandId === filters.brandId) &&
+    (filters.category === undefined || filters.category === "*" || row.model.category === filters.category) &&
     proposalSearchKey([row.model.code, row.model.name, row.brand, row.model.line, row.model.category, row.supplier].join(" ")).includes(search))
     .sort((a, b) => a.brand.localeCompare(b.brand, "pt-BR") || (a.model.line ?? "").localeCompare(b.model.line ?? "", "pt-BR") ||
       a.model.name.localeCompare(b.model.name, "pt-BR"));
