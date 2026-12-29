@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { convertQuote, demoDatabase, getOrderDetails, replicateOrder, validateDatabase } from "./domain";
-import { catalogRows, saveEquipmentBrand, saveEquipmentModel, selectEquipmentModel } from "./equipmentCatalogData";
+import { bulkUpdateCatalogEquipment, catalogRows, saveEquipmentBrand, saveEquipmentModel, selectEquipmentModel } from "./equipmentCatalogData";
 import { mobileSnapshotSchema } from "./mobile";
 import { archiveQuestionnaire, equipmentDefaultQuestionnaire, orderEquipmentQuestionnaires, saveQuestionnaire } from "./questionnaires";
 import { questionnaireDisplaySchema } from "./questionnaireSchema";
@@ -22,6 +22,20 @@ describe("catálogo de marcas e modelos", () => {
     expect(ids({ category: "" })).toEqual(["model-3"]);
     expect(ids({ brandId: "brand", category: "*" }, "esteira")).toEqual(["model"]);
     expect(ids({ brandId: "brand-2", category: "Cardio" })).toEqual([]);
+  });
+
+  it("altera marca, fornecedor e categoria em massa somente nos equipamentos selecionados", () => {
+    let data = saveEquipmentModel(fixture(), { id: "model-2", brandId: "brand", name: "Item XYZ", category: "", notes: "", archived: false });
+    data = saveEquipmentModel(data, { id: "model-3", brandId: "brand", name: "Item ABC", category: "", notes: "", archived: false, code: "C3" });
+    const changed = bulkUpdateCatalogEquipment(data, ["model", "model-2"], { brandName: "Nova marca", category: "Musculação" });
+    const brand = changed.equipmentBrands.find((item) => item.name === "Nova marca");
+    expect(changed.equipmentModels.filter((item) => item.brandId === brand?.id && item.category === "Musculação").map((item) => item.id))
+      .toEqual(["model", "model-2"]);
+    expect(changed.equipmentModels.find((item) => item.id === "model-3")).toEqual(data.equipmentModels.find((item) => item.id === "model-3"));
+    expect(() => bulkUpdateCatalogEquipment(data, ["model-2", "model-3"], { supplier: "client:demo-client-1" })).toThrow("Item XYZ");
+    expect(bulkUpdateCatalogEquipment(data, ["model-3"], { supplier: "client:demo-client-1" }).equipmentModels.find((item) => item.id === "model-3")?.supplier)
+      .toBe("client:demo-client-1");
+    expect(() => bulkUpdateCatalogEquipment(data, ["model"], {})).toThrow("Escolha");
   });
   it("sugere o padrão atual do modelo para unidades antigas e permite troca apenas na OS", () => {
     let data = fixture();

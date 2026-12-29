@@ -4,7 +4,8 @@ import { Modal } from "./components";
 import { currency, makeId } from "./domain";
 import type { Database, EquipmentBrand, EquipmentModel } from "./domain";
 import { assemblyPriceCents, proposalIssuers } from "./assemblyImport";
-import { catalogRows, issuerNames, saveCatalogEquipment, saveEquipmentBrand, saveEquipmentModel } from "./equipmentCatalogData";
+import { bulkUpdateCatalogEquipment, catalogRows, issuerNames, saveCatalogEquipment, saveEquipmentBrand, saveEquipmentModel } from "./equipmentCatalogData";
+import type { CatalogBulkChanges } from "./equipmentCatalogData";
 import { detectEquipmentCategory, equipmentCategories } from "./equipmentCategories";
 import { errorMessage } from "./useDatabase";
 
@@ -21,6 +22,10 @@ export function EquipmentBrandCatalog({ data, commit, query = "" }: { data: Data
   const [categoryFilter, setCategoryFilter] = useState("*");
   const [error, setError] = useState("");
   const rows = catalogRows(data, query, archived, { brandId: brandFilter, category: categoryFilter });
+  const [selected, setSelected] = useState<string[]>([]);
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const selectedRows = rows.filter((row) => selected.includes(row.model.id));
+  const allSelected = rows.length > 0 && selectedRows.length === rows.length;
   const issuers = issuerNames(data);
   const catalogIssuers = proposalIssuers(data);
   async function act(update: (current: Database) => Database) {
@@ -45,7 +50,7 @@ export function EquipmentBrandCatalog({ data, commit, query = "" }: { data: Data
         <button className="button secondary" onClick={() => { setError(""); setBrandsOpen(true); }}>Marcas</button>
       </div>
     </div>
-    {error && !draft && !brandsOpen && <p className="error-message" role="alert">{error}</p>}
+    {error && !draft && !brandsOpen && !bulkOpen && <p className="error-message" role="alert">{error}</p>}
     <div className="toolbar-filters">
       <select aria-label="Filtrar por marca" value={brandFilter} onChange={(event) => setBrandFilter(event.target.value)}>
         <option value="">Todas as marcas</option>
@@ -64,9 +69,20 @@ export function EquipmentBrandCatalog({ data, commit, query = "" }: { data: Data
         <button className="text-button" onClick={() => { setBrandFilter(""); setCategoryFilter("*"); }}>Limpar filtros</button>}
       <label className="checkbox-field"><input type="checkbox" checked={archived} onChange={(event) => setArchived(event.target.checked)} />Mostrar arquivados</label>
     </div>
-    {rows.length ? <><p>{rows.length} equipamento(s) exibido(s).</p><div className="table-scroll"><table aria-label="Cadastro de equipamentos">
-      <thead><tr><th>Código</th><th>Equipamento</th><th>Marca / linha</th><th>Categoria</th><th>Fornecedor</th><th>Montagem / unidade</th><th>Ações</th></tr></thead>
+    {rows.length ? <><p>{rows.length} equipamento(s) exibido(s).</p>
+    {selectedRows.length > 0 && <div className="row-actions">
+      <strong>{selectedRows.length} selecionado(s)</strong>
+      <button className="button primary" onClick={() => { setError(""); setBulkOpen(true); }}>Alterar em massa</button>
+      <button className="text-button" onClick={() => setSelected([])}>Limpar seleção</button>
+    </div>}
+    <div className="table-scroll"><table aria-label="Cadastro de equipamentos">
+      <thead><tr>
+        <th><input type="checkbox" aria-label="Selecionar todos os equipamentos exibidos" checked={allSelected}
+          onChange={(event) => setSelected(event.target.checked ? rows.map((row) => row.model.id) : [])} /></th>
+        <th>Código</th><th>Equipamento</th><th>Marca / linha</th><th>Categoria</th><th>Fornecedor</th><th>Montagem / unidade</th><th>Ações</th></tr></thead>
       <tbody>{rows.map(({ model, brand, brandArchived, supplier }) => <tr key={model.id}>
+        <td><input type="checkbox" aria-label={`Selecionar ${model.name}`} checked={selected.includes(model.id)}
+          onChange={(event) => setSelected((current) => event.target.checked ? [...current, model.id] : current.filter((id) => id !== model.id))} /></td>
         <td className="equipment-code">{model.code || "—"}</td>
         <td><button className="record-link" onClick={() => edit(model)}><strong>{model.name}</strong></button></td>
         <td>{brand}{brandArchived ? " (marca arquivada)" : ""}{model.line ? ` · ${model.line}` : ""}</td>
@@ -140,7 +156,61 @@ export function EquipmentBrandCatalog({ data, commit, query = "" }: { data: Data
       </form>
     </Modal>}
     {brandsOpen && <BrandsDialog data={data} act={act} error={error} onClose={() => setBrandsOpen(false)} />}
+    {bulkOpen && <BulkEditDialog data={data} count={selectedRows.length} error={error} onClose={() => setBulkOpen(false)}
+      onSubmit={async (changes) => {
+        const ids = selectedRows.map((row) => row.model.id);
+        if (await act((current) => bulkUpdateCatalogEquipment(current, ids, changes))) { setBulkOpen(false); setSelected([]); }
+      }} />}
   </section>;
+}
+
+function BulkEditDialog({ data, count, error, onClose, onSubmit }: {
+  data: Database; count: number; error: string; onClose: () => void; onSubmit: (changes: CatalogBulkChanges) => Promise<void>;
+}) {
+  const keep = "__keep__";
+  const [brandName, setBrandName] = useState("");
+  const [supplier, setSupplier] = useState(keep);
+  const [category, setCategory] = useState(keep);
+  const [localError, setLocalError] = useState("");
+  return <Modal title={`Alterar ${count} equipamento(s)`} onClose={onClose}>
+    <form onSubmit={async (event) => {
+      event.preventDefault();
+      const changes: CatalogBulkChanges = {
+        ...(brandName.trim() ? { brandName: brandName.trim() } : {}),
+        ...(supplier !== keep ? { supplier } : {}),
+        ...(category !== keep ? { category } : {}),
+      };
+      if (!Object.keys(changes).length) { setLocalError("Escolha a marca, o fornecedor ou a categoria para alterar."); return; }
+      setLocalError("");
+      await onSubmit(changes);
+    }}>
+      <div className="modal-body form-grid">
+        {(localError || error) && <p className="error-message full" role="alert">{localError || error}</p>}
+        <p className="full">Deixe em branco ou em "Não alterar" o que deve continuar como está em cada equipamento.</p>
+        <label className="field full">Marca
+          <input aria-label="Nova marca" maxLength={160} list="equipment-bulk-brands" placeholder="Não alterar" value={brandName}
+            onChange={(event) => setBrandName(event.target.value)} />
+          <datalist id="equipment-bulk-brands">{data.equipmentBrands.filter((item) => !item.archived).map((item) => <option key={item.id} value={item.name} />)}</datalist>
+          <small>Escolha uma marca ou digite uma nova.</small>
+        </label>
+        <label className="field">Fornecedor
+          <select aria-label="Novo fornecedor" value={supplier} onChange={(event) => setSupplier(event.target.value)}>
+            <option value={keep}>Não alterar</option>
+            <option value="">Remover fornecedor</option>
+            {proposalIssuers(data).map((item) => <option key={item.value} value={item.value}>{item.name} ({item.kind})</option>)}
+          </select>
+        </label>
+        <label className="field">Categoria
+          <select aria-label="Nova categoria" value={category} onChange={(event) => setCategory(event.target.value)}>
+            <option value={keep}>Não alterar</option>
+            {equipmentCategories.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+          </select>
+        </label>
+      </div>
+      <footer className="modal-footer"><button type="button" className="button secondary" onClick={onClose}>Cancelar</button>
+        <button className="button primary">Aplicar a {count} equipamento(s)</button></footer>
+    </form>
+  </Modal>;
 }
 
 function BrandsDialog({ data, act, error, onClose }: {

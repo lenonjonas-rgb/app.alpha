@@ -84,6 +84,31 @@ export function saveCatalogEquipment(data: Database, input: EquipmentModel, bran
   return saveEquipmentModel(withBrand, { ...input, brandId, category: input.category || detectEquipmentCategory(input.name) });
 }
 
+export type CatalogBulkChanges = { brandName?: string; supplier?: string; category?: string };
+
+export function bulkUpdateCatalogEquipment(data: Database, ids: string[], changes: CatalogBulkChanges): Database {
+  const selected = new Set(ids);
+  const targets = data.equipmentModels.filter((model) => selected.has(model.id));
+  if (!targets.length) throw new Error("Selecione ao menos um equipamento.");
+  if (changes.brandName === undefined && changes.supplier === undefined && changes.category === undefined)
+    throw new Error("Escolha a marca, o fornecedor ou a categoria para alterar.");
+  if (changes.supplier) {
+    const missing = targets.filter((model) => !model.code?.trim()).map((model) => model.name);
+    if (missing.length) throw new Error(`Informe o código do fornecedor antes de definir o fornecedor: ${missing.slice(0, 5).join(", ")}${missing.length > 5 ? ` e mais ${missing.length - 5}` : ""}.`);
+  }
+  let current = data, brandId: string | undefined;
+  if (changes.brandName !== undefined) ({ data: current, brandId } = findOrCreateBrand(current, changes.brandName));
+  return validateDatabase({
+    ...current,
+    equipmentModels: current.equipmentModels.map((model) => !selected.has(model.id) ? model : equipmentModelSchema.parse({
+      ...model,
+      ...(brandId ? { brandId } : {}),
+      ...(changes.supplier !== undefined ? { supplier: changes.supplier } : {}),
+      ...(changes.category !== undefined ? { category: changes.category } : {}),
+    })),
+  });
+}
+
 const linksSchema = z.array(z.object({
   modelId: z.string().min(1),
   quantity: z.number().int().min(1).max(10000),
