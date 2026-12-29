@@ -352,6 +352,19 @@ describe("sincronização da empresa", () => {
     expect(server.rpc).toHaveBeenCalledTimes(1);
   });
 
+  it("tenta de novo quando o gateway expira e a revisão do servidor não mudou", async () => {
+    await start();
+    const next = demoDatabase();
+    next.settings.company = "Contrato novo";
+    server.rpc.mockResolvedValueOnce({ data: null, error: { message: "upstream request timeout" }, status: 504 })
+      .mockResolvedValueOnce({ data: 1, error: null, status: 200 });
+    await render().commit(next);
+    expect(server.rpc).toHaveBeenCalledTimes(2);
+    expect(server.rpc.mock.calls[1][1].p_expected_revision).toBe(0);
+    expect(render().cloud.error).toBe("");
+    expect(render().data?.settings.company).toBe("Contrato novo");
+  });
+
   it("ignora respostas de gravação de uma sessão encerrada", async () => {
     await start();
     const pending = deferred<{ data: number; error: null }>();

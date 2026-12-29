@@ -34,6 +34,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   TriangleAlert,
+  RefreshCw,
   Undo2,
   Upload,
   Users,
@@ -111,6 +112,7 @@ import { maintenanceVisitAlerts } from "./maintenanceContracts";
 import { apkViewKey, quoteApprovalActor, roleLabels, switchPortalUrl } from "./userAccess";
 import type { CompanyRole } from "./userAccess";
 import { navigationAllowed } from "./modules";
+import { newVersionAvailable } from "./appVersion";
 import { AppDownload } from "./AppDownload";
 import { formatCnpj, isValidCnpj, lookupCompanyByCnpj, normalizeCnpj } from "./cnpj";
 import type { CompanyRegistration } from "./cnpj";
@@ -489,6 +491,15 @@ export default function App() {
     window.addEventListener("focus", load);
     return () => { active = false; window.clearInterval(timer); window.removeEventListener("focus", load); };
   }, [canSeeRequests, cloud.companyId, requestsVersion]);
+  const [updateAvailable, setUpdateAvailable] = useState(false);
+  useEffect(() => {
+    if (!cloud.enabled) return;
+    let active = true;
+    const check = () => void newVersionAvailable().then((available) => { if (active && available) setUpdateAvailable(true); });
+    const timer = window.setInterval(check, 5 * 60_000);
+    window.addEventListener("focus", check);
+    return () => { active = false; window.clearInterval(timer); window.removeEventListener("focus", check); };
+  }, [cloud.enabled]);
   if (cloud.enabled && cloud.mode !== "loading") {
     return (
       <CloudAccess
@@ -497,7 +508,11 @@ export default function App() {
         error={cloud.error}
         busy={cloud.busy}
         onLogin={(email, password) => void cloud.signIn(email, password)}
-        onRetry={cloud.retry}
+        onRetry={async () => {
+          // A aba pode estar com o código anterior ao último deploy, que recusa dados gravados pela versão nova.
+          if (await newVersionAvailable()) location.reload();
+          else await cloud.retry();
+        }}
         onSignOut={() => void cloud.signOut()}
       />
     );
@@ -1079,6 +1094,13 @@ export default function App() {
               </button>
             )}
           </div>
+          {updateAvailable && (
+            <div className="error-message global-error" role="status">
+              <RefreshCw size={19} />
+              <span>Uma nova versão do sistema foi publicada. Atualize para continuar com as regras mais recentes.</span>
+              <button type="button" className="button primary" onClick={() => location.reload()}>Atualizar agora</button>
+            </div>
+          )}
           {cloud.error && (
             <div className="error-message global-error" role="alert">
               <TriangleAlert size={19} />

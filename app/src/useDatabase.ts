@@ -111,6 +111,13 @@ function reconcileQuoteApprovals(data: Database, corrections: ApprovalCorrection
   return changed ? { ...data, quotes } : data;
 }
 
+/** Falha de rede ou do gateway (sem código do Postgres), em que a gravação pode não ter chegado ao banco. */
+export function transientSaveFailure(status: number | undefined, error: { code?: string; message?: string }): boolean {
+  if (error.code) return false;
+  return status === 0 || [408, 429, 500, 502, 503, 504].includes(status ?? -1) ||
+    /failed to fetch|load failed|network|upstream|timeout|timed out/i.test(error.message ?? "");
+}
+
 export function errorMessage(error: unknown): string {
   if (error instanceof z.ZodError)
     return error.issues
@@ -466,10 +473,22 @@ export function useDatabase() {
         if (!supabase || revision.current === null)
           throw new Error("Sessão expirada antes de salvar as alterações.");
         const payload = reconcileQuoteApprovals(validated, approvalCorrections.current);
-        const saved = await supabase.rpc("save_company_data", {
+        // Falhas de rede/gateway (ex.: "upstream request timeout") são repetidas antes de descartar a alteração,
+        // mas só se a revisão do servidor não mudou: assim uma gravação que chegou ao servidor nunca é reenviada.
+        let saved = await supabase.rpc("save_company_data", {
           p_payload: payload,
           p_expected_revision: revision.current,
         });
+        for (let attempt = 1; attempt <= 2 && saved.error && transientSaveFailure(saved.status, saved.error); attempt++) {
+          const server = await supabase.from("company_data").select("revision").eq("company_id", queuedCompanyId).single();
+          if (server.error || Number(server.data.revision) !== revision.current) break;
+          await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
+          if (saveEpoch.current !== queuedEpoch || activeUserId.current !== queuedUserId) break;
+          saved = await supabase.rpc("save_company_data", {
+            p_payload: payload,
+            p_expected_revision: revision.current,
+          });
+        }
         if (saveEpoch.current !== queuedEpoch || activeUserId.current !== queuedUserId)
           throw new Error("A sessão mudou antes da confirmação da gravação.");
         if (saved.error) throw saved.error;
