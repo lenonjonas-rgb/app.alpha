@@ -68,6 +68,11 @@ describe("contratos de manutenção", () => {
     expect(html).toContain("Contrato assinado: contrato-assinado.pdf");
     expect(html).toContain('download="contrato-assinado.pdf"');
     expect(html).toContain("Observações");
+    const clientOrders = data.orders.filter((order) => order.clientId === contract.clientId);
+    expect(clientOrders.length).toBeGreaterThan(0);
+    for (const order of clientOrders) expect(html).toContain(`href="#orders/${order.id}">${order.code}</a>`);
+    const otherOrder = data.orders.find((order) => order.clientId !== contract.clientId);
+    if (otherOrder) expect(html).not.toContain(`#orders/${otherOrder.id}"`);
     expect(() => saveMaintenanceContract(fixture(), {
       ...contract, signedAttachment: { ...signedAttachment, size: 500_001 },
     }, true)).toThrow();

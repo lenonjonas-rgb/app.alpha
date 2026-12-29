@@ -179,6 +179,8 @@ export function ContractDetails({ data, item, today }: { data: Database; item: M
   const stats = contractChargeStats(data, item);
   const visits = plannedMaintenanceVisits(item, today, item.endsOn < shiftDay(today, 365) ? item.endsOn : shiftDay(today, 365))
     .slice(0, 3).map(displayDate).join(", ") || "nenhuma";
+  const visitOrders = data.orders.filter((order) => order.clientId === item.clientId && !order.details?.archived)
+    .sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`));
   return <>
     <div className="detail-grid">
       <div><small>Contrato</small><strong>{contractLabel(item)}</strong><span>{item.coverage}</span>
@@ -200,7 +202,12 @@ export function ContractDetails({ data, item, today }: { data: Database; item: M
     })}</ul>
     <h3>Observações</h3>
     <p className="preserve-lines">{billing.notes || "Nenhuma observação registrada."}</p>
-    <details><summary>Histórico ({item.events.length})</summary>
+    <details open><summary>Histórico ({item.events.length + visitOrders.length})</summary>
+      <h4>Visitas no cliente ({visitOrders.length})</h4>
+      {visitOrders.length ? <ul>{visitOrders.map((order) => <li key={order.id}>
+        <a href={`#orders/${encodeURIComponent(order.id)}`}>{order.code}</a> · {displayDate(order.date)}
+      </li>)}</ul> : <p>Nenhuma OS registrada para este cliente.</p>}
+      <h4>Contrato</h4>
       <p>Cadastrado: {item.createdAt}</p>
       {item.events.map((event, index) => <p key={`${event.at}-${index}`}>{event.at} · {event.status} · {event.reason}</p>)}
     </details>
