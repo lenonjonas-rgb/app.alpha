@@ -67,7 +67,7 @@ describe("linhas e equipamentos dos clientes", () => {
     expect(more.equipment.filter((item) => item.model?.modelId === "e8")).toHaveLength(3);
     expect(more.equipment.filter((item) => item.model?.modelId === "bike")).toHaveLength(3);
   });
-  it("numera por academia a partir de 1 e nunca reaproveita o número após desvincular", () => {
+  it("numera por academia a partir de 1 e reaproveita na academia o número vago após desvincular", () => {
     const data = fixture();
     const [clientA, clientB] = [data.clients[0].id, data.clients[1].id];
     const startA = data.equipment.filter((item) => item.clientId === clientA).length;
@@ -78,14 +78,23 @@ describe("linhas e equipamentos dos clientes", () => {
     expect([a1, a2].map((item) => item.number)).toEqual([startA + 1, startA + 2]);
     expect([b1, b2].map((item) => item.number)).toEqual([startB + 1, startB + 2]);
     expect([a1, a2, b1, b2].map((item) => item.assetCode)).toEqual([1, 2, 3, 4].map((n) => formatEquipmentNumber(startCode + n)));
-    const unlinked = unlinkClientEquipment(linked, clientA, a2.id);
-    const relinked = linkClientEquipment(unlinked, clientA, [{ modelId: "e8", quantity: 1 }]);
-    expect(relinked.equipment.at(-1)).toMatchObject({ number: startA + 3, assetCode: formatEquipmentNumber(startCode + 5) });
-    expect(relinked.equipment.find((item) => item.id === a2.id)).toMatchObject({ number: startA + 2, unlinked: true });
-    const removed = validateDatabase({ ...relinked, equipment: relinked.equipment.filter((item) => item.id !== relinked.equipment.at(-1)?.id) });
-    expect(linkClientEquipment(removed, clientA, [{ modelId: "e8", quantity: 1 }]).equipment.at(-1)?.number).toBe(startA + 4);
-    expect(() => validateDatabase({ ...relinked, equipment: relinked.equipment.map((item) => item.id === a1.id ? { ...item, number: startA + 2 } : item) }))
+    const unlinked = unlinkClientEquipment(linked, clientA, a1.id);
+    const relinked = linkClientEquipment(unlinked, clientA, [{ modelId: "e8", quantity: 2 }]);
+    // O RG continua novo e único; o número da etiqueta ocupa a vaga e depois segue a sequência.
+    expect(relinked.equipment.slice(-2)).toMatchObject([
+      { number: startA + 1, assetCode: formatEquipmentNumber(startCode + 5) },
+      { number: startA + 3, assetCode: formatEquipmentNumber(startCode + 6) },
+    ]);
+    expect(relinked.equipment.find((item) => item.id === a1.id)).toMatchObject({ number: startA + 1, unlinked: true });
+    expect(() => validateDatabase({ ...relinked, equipment: relinked.equipment.map((item) => item.id === a2.id ? { ...item, number: startA + 1 } : item) }))
       .toThrow("Numeração de equipamento duplicada na academia");
+  });
+  it("começa em 01 para a academia mesmo com sequência antiga maior", () => {
+    const data = fixture();
+    const clientId = "academia-nova";
+    const cleared = validateDatabase({ ...data, clients: [...data.clients, { ...data.clients[1], id: clientId, document: "" }],
+      settings: { ...data.settings, equipmentSequences: { ...data.settings.equipmentSequences, [clientId]: 4 } } });
+    expect(linkClientEquipment(cleared, clientId, [{ modelId: "e8", quantity: 2 }]).equipment.slice(-2).map((item) => item.number)).toEqual([1, 2]);
   });
   it("renumera por academia os dados da numeração global e converte apenas códigos automáticos", () => {
     const data = fixture();

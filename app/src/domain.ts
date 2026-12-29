@@ -1351,15 +1351,16 @@ export const equipmentExtraCode = (unit: Pick<Equipment, "number" | "assetCode">
 const equipmentCodePattern = /^EQ-(\d{1,9})$/i;
 
 /**
- * Numeração dos equipamentos: o código interno (RG) segue um contador global e o número da etiqueta
- * um contador por academia. Nenhum dos dois volta, mesmo após desvincular, então números já usados
- * (inclusive de unidades desvinculadas) nunca são reaproveitados.
+ * Numeração dos equipamentos: o código interno (RG) segue um contador global e nunca é reaproveitado.
+ * O número da etiqueta é por academia, começa em 01 e ocupa o menor número livre entre as unidades
+ * vinculadas: a vaga deixada por uma unidade desvinculada (que guarda o número antigo no arquivo)
+ * é preenchida pelo próximo equipamento vinculado.
  */
 export function equipmentNumberAllocator(data: Pick<Database, "equipment" | "settings">) {
   const taken = new Set(data.equipment.flatMap((item) => [item.serial.toUpperCase(), item.assetCode?.toUpperCase() ?? ""]));
   let lastCode = data.equipment.reduce((highest, item) =>
     Math.max(highest, Number(equipmentCodePattern.exec(item.assetCode ?? "")?.[1] ?? 0)), data.settings.equipmentSequence);
-  const lastNumbers = new Map<string, number>();
+  const usedNumbers = new Map<string, Set<number>>();
   const code = () => {
     let assetCode: string;
     do assetCode = formatEquipmentNumber(++lastCode);
@@ -1368,10 +1369,16 @@ export function equipmentNumberAllocator(data: Pick<Database, "equipment" | "set
     return assetCode;
   };
   const number = (clientId: string) => {
-    const last = lastNumbers.get(clientId) ?? data.equipment.reduce((highest, item) =>
-      item.clientId === clientId ? Math.max(highest, item.number ?? 0) : highest, data.settings.equipmentSequences?.[clientId] ?? 0);
-    lastNumbers.set(clientId, last + 1);
-    return last + 1;
+    let used = usedNumbers.get(clientId);
+    if (!used) {
+      used = new Set(data.equipment.flatMap((item) =>
+        item.clientId === clientId && !item.unlinked && item.number ? [item.number] : []));
+      usedNumbers.set(clientId, used);
+    }
+    let candidate = 1;
+    while (used.has(candidate)) candidate++;
+    used.add(candidate);
+    return candidate;
   };
   return Object.assign((clientId: string) => ({ number: number(clientId), assetCode: code() }), { code, number });
 }
@@ -1580,7 +1587,8 @@ function validateDatabaseDocument(input: unknown, scope: "company" | "mobile"): 
   const assetCodes = data.equipment.flatMap((item) => item.assetCode ? [item.assetCode.toUpperCase()] : []);
   if (new Set(assetCodes).size !== assetCodes.length)
     throw new Error("Código de equipamento duplicado entre os clientes.");
-  const numbers = data.equipment.flatMap((item) => item.number ? [`${item.clientId}:${item.number}`] : []);
+  // Unidades desvinculadas guardam o número antigo, que pode ter sido reocupado por outra vinculada.
+  const numbers = data.equipment.flatMap((item) => item.number && !item.unlinked ? [`${item.clientId}:${item.number}`] : []);
   if (new Set(numbers).size !== numbers.length)
     throw new Error("Numeração de equipamento duplicada na academia.");
   data.questionnaires.forEach((template) => validateQuestionDefinitions(template.questions));
