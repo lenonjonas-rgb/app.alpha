@@ -736,10 +736,10 @@ export default function App() {
       } }] : []),
       ...(!invoices.length || billable ? [{ label: "Lançar contas", icon: Wallet, separatorBefore: !invoices.length, disabled: !billable,
         hint: billingHint, onSelect: () => { setError(""); setBillingOrderId(item.id); } }] : []),
-      { label: "Gerar nota de serviço", icon: Receipt, disabled: !hasServices,
+      ...(cloud.modules.includes("finance") ? [{ label: "Gerar nota de serviço", icon: Receipt, disabled: !hasServices,
         hint: hasServices ? undefined : "sem serviços", onSelect: () => openSalesFromOrder("nfse", item.id) },
       { label: "Gerar nota fiscal", icon: FileText, disabled: !hasProducts,
-        hint: hasProducts ? undefined : "sem produtos", onSelect: () => openSalesFromOrder("nfe", item.id) },
+        hint: hasProducts ? undefined : "sem produtos", onSelect: () => openSalesFromOrder("nfe", item.id) }] : []),
       { label: "Imprimir", icon: Printer, separatorBefore: true, onSelect: () => printOrder(item.id, false) },
       { label: "Imprimir para técnico", icon: Printer, hint: "sem valores", onSelect: () => printOrder(item.id, true) },
       { label: "Clonar", icon: Copy, onSelect: () => cloneOrder(item) },
@@ -1977,6 +1977,7 @@ export default function App() {
           </Suspense>}
           {view === "sales" && <Suspense fallback={<p role="status">Carregando vendas…</p>}>
             <SalesPanel key={salesStart?.nonce ?? "sales"} data={database} commit={commit} onOpenServiceOrder={openFullOrder}
+              finance={cloud.modules.includes("finance")}
               initialTab={salesTabFromHash()} serviceOrderStart={salesStart ?? undefined}
               onCreateProposal={() => openEditor("quote", undefined, "proposal")}
               onOpenProposal={(id) => { setError(""); setDetail({ kind: "quote", id, presentation: "proposal" }); }}
@@ -2120,7 +2121,7 @@ export default function App() {
             act((current) => convertQuoteToSalesOrder(current, activeQuote.id),
               "Pedido de venda criado em rascunho. Confirme o pedido para baixar o estoque.");
           }}
-          onGenerateInvoice={openSalesFromQuote}
+          onGenerateInvoice={cloud.modules.includes("finance") ? openSalesFromQuote : undefined}
           onOpenSales={() => {
             setDetail(null);
             setView("sales");
@@ -2318,7 +2319,7 @@ function QuoteDetail({
   onEdit: () => void;
   onStatus: (next: Quote["status"]) => void;
   onConvertSale: () => void;
-  onGenerateInvoice: (kind: "nfe" | "nfse", id: string) => void;
+  onGenerateInvoice?: (kind: "nfe" | "nfse", id: string) => void;
   onOpenSales: () => void;
   onConvert: () => void;
   onOpenOrder: () => void;
@@ -2444,7 +2445,7 @@ function QuoteDetail({
           { label: "Imprimir", icon: Printer, onSelect: () => window.print() },
           { label: "Enviar por e-mail", icon: Mail, disabled: !client.email, hint: client.email ? undefined : "cliente sem e-mail",
             onSelect: () => { location.href = documentMailto(data, { kind: "propostas", client, code: quote.code, date: quote.date, amount: total(quote) }); } },
-          ...quoteInvoiceActions(data, quote, onGenerateInvoice).map((action, index) => ({ ...action, separatorBefore: index === 0 })),
+          ...(onGenerateInvoice ? quoteInvoiceActions(data, quote, onGenerateInvoice) : []).map((action, index) => ({ ...action, separatorBefore: index === 0 })),
         ]} />
         {!quote.orderId && quote.status !== "Aprovado" && (
           <button className="button secondary" onClick={onEdit}>

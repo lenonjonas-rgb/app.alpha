@@ -102,12 +102,14 @@ function amountInput(value: number) {
   return String(value / 100);
 }
 
-export function SalesOrdersPanel({ data, commit, onIssueFiscal, onCreateNfe, onOpenServiceOrder }: {
+export function SalesOrdersPanel({ data, commit, onIssueFiscal, onCreateNfe, onOpenServiceOrder, finance = true }: {
   data: Database;
   commit: (update: (current: Database) => Database) => void;
   onIssueFiscal?: (kind: FiscalKind, invoiceId: string) => void;
   onCreateNfe?: (orderId: string) => void;
   onOpenServiceOrder?: (id: string) => void;
+  /** Sem o módulo Financeiro, as ações de notas fiscais e boletos não aparecem no menu do pedido. */
+  finance?: boolean;
 }) {
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("Todos");
@@ -328,13 +330,13 @@ export function SalesOrdersPanel({ data, commit, onIssueFiscal, onCreateNfe, onO
     }));
     return [
       { label: salesOrderEditable(data, order) ? "Editar" : "Visualizar", icon: Pencil, onSelect: () => openOrder(order) },
-      { label: "Gerar nota fiscal", icon: FileText, disabled: cancelled || !hasProducts, separatorBefore: true,
+      ...(finance ? [{ label: "Gerar nota fiscal", icon: FileText, disabled: cancelled || !hasProducts, separatorBefore: true,
         onSelect: () => onCreateNfe ? onCreateNfe(order.id) : issueFiscal(data, order, "nfe") },
-      soon("Gerar nota fiscal parcial", FileText),
+      soon("Gerar nota fiscal parcial", FileText)] : []),
       stockPosted
-        ? { label: "Estornar estoque", icon: PackageMinus, disabled: cancelled,
+        ? { label: "Estornar estoque", icon: PackageMinus, disabled: cancelled, separatorBefore: !finance,
           onSelect: () => run((current) => reverseSalesOrderStock(current, order.id), `Estoque de ${order.code} estornado.`, "Não foi possível estornar o estoque.") }
-        : { label: "Lançar estoque", icon: PackageCheck, disabled: cancelled || !hasProducts,
+        : { label: "Lançar estoque", icon: PackageCheck, disabled: cancelled || !hasProducts, separatorBefore: !finance,
           onSelect: () => run((current) => postSalesOrderStock(current, order.id), `Estoque de ${order.code} lançado.`, "Não foi possível lançar o estoque.") },
       invoices.length
         ? { label: "Estornar contas", icon: Undo2,
@@ -343,8 +345,8 @@ export function SalesOrdersPanel({ data, commit, onIssueFiscal, onCreateNfe, onO
             run((current) => reverseSalesOrderBilling(current, order.id), `Contas de ${order.code} estornadas.`, "Não foi possível estornar as contas.");
           } }
         : { label: "Lançar contas", icon: Wallet, disabled: cancelled, onSelect: () => openBilling(order) },
-      soon("Gerar NFC-e", Receipt),
-      { label: "Gerar nota serviço", icon: Receipt, disabled: cancelled || !hasServices, onSelect: () => issueFiscal(data, order, "nfse") },
+      ...(finance ? [soon("Gerar NFC-e", Receipt),
+      { label: "Gerar nota serviço", icon: Receipt, disabled: cancelled || !hasServices, onSelect: () => issueFiscal(data, order, "nfse") }] : []),
       { label: "Gerar ordem serviço", icon: Wrench, disabled: cancelled || !!order.serviceOrderId,
         hint: order.serviceOrderId ? "OS vinculada" : undefined, onSelect: () => generateServiceOrder(order) },
       { label: "Clonar venda", icon: Copy, onSelect: () => cloneOrder(order) },
@@ -359,7 +361,7 @@ export function SalesOrdersPanel({ data, commit, onIssueFiscal, onCreateNfe, onO
         onSelect: () => { location.href = documentMailto(data, message); } },
       { label: "Enviar por WhatsApp", icon: MessageCircle, disabled: !client?.phone, hint: client?.phone ? undefined : "cliente sem telefone",
         onSelect: () => { window.open(documentWhatsapp(data, message), "_blank", "noopener"); } },
-      soon("Emitir boletos", Wallet),
+      ...(finance ? [soon("Emitir boletos", Wallet)] : []),
       ...statusActions,
     ];
   }

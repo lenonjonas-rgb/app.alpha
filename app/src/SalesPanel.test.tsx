@@ -7,9 +7,9 @@ import { SalesPanel } from "./SalesPanel";
 
 type SalesTab = NonNullable<ComponentProps<typeof SalesPanel>["initialTab"]>;
 
-function renderSales(initialTab?: SalesTab) {
+function renderSales(initialTab?: SalesTab, finance?: boolean) {
   return renderToStaticMarkup(
-    <SalesPanel data={demoDatabase()} commit={() => {}} initialTab={initialTab}
+    <SalesPanel data={demoDatabase()} commit={() => {}} initialTab={initialTab} finance={finance}
       onCreateProposal={() => {}} onOpenProposal={() => {}} onEditProposal={() => {}} />,
   );
 }
@@ -24,6 +24,14 @@ describe("navegação de vendas", () => {
     expect(navigation).toMatch(/Propostas comerciais.*Pedidos de venda.*Notas Fiscais de Saída.*Contratos.*Notas de Serviço.*Cobranças/);
     const active = navigation.match(/<button[^>]*aria-current="page"[^>]*>.*?<\/button>/)?.[0] ?? "";
     expect(active).toContain("Propostas comerciais");
+  });
+
+  it("sem o módulo Financeiro esconde notas e cobranças e mantém o restante de vendas", () => {
+    const html = renderSales("charges", false);
+    const navigation = salesNavigation(html);
+    expect(navigation).toMatch(/Propostas comerciais.*Pedidos de venda.*Contratos/);
+    expect(navigation).not.toMatch(/Notas Fiscais de Saída|Notas de Serviço|Cobranças/);
+    expect(navigation.match(/<button[^>]*aria-current="page"[^>]*>.*?<\/button>/)?.[0]).toContain("Propostas comerciais");
   });
 
   it.each([
