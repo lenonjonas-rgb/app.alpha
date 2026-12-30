@@ -1,0 +1,2 @@
+# Arquivos usados no Linux: sempre LF (CRLF quebra bash, .env e Caddyfile)
+* text=auto eol=lf

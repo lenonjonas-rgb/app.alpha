@@ -1,0 +1,5 @@
+# Segredos e dados gerados na VPS — nunca versionar
+.env
+volumes/
+backups/
+logs/

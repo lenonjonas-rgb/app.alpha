@@ -1,0 +1,88 @@
+# =============================================================================
+# Caddy — proxy reverso com HTTPS automático (Let's Encrypt)
+# Variáveis vêm do ambiente do container (definidas no .env via compose).
+# =============================================================================
+
+{
+	email {$ACME_EMAIL}
+	# Não expõe a API administrativa do Caddy
+	admin off
+}
+
+# Cabeçalhos de segurança reutilizáveis
+(security_headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+		-X-Powered-By
+	}
+}
+
+# -----------------------------------------------------------------------------
+# API pública do Supabase (Kong) — usada pelo frontend e pelo app do técnico
+# -----------------------------------------------------------------------------
+{$API_DOMAIN} {
+	import security_headers
+	encode zstd gzip
+
+	# Somente as rotas de API são encaminhadas. A raiz "/" do Kong (Studio com
+	# basic auth do Kong) e /pg/ (postgres-meta) NÃO ficam acessíveis por aqui.
+	@api path /auth/v1/* /rest/v1/* /realtime/v1/* /storage/v1/* /functions/v1/* /graphql/v1 /graphql/v1/*
+
+	handle @api {
+		# WebSocket (Realtime) é suportado nativamente pelo reverse_proxy:
+		# os cabeçalhos Connection/Upgrade são repassados automaticamente.
+		reverse_proxy kong:8000 {
+			header_up Host {host}
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Host {host}
+			header_up X-Forwarded-Proto {scheme}
+			# Uploads de vídeo (até 50 MB) e conexões longas do Realtime
+			transport http {
+				read_timeout 10m
+				write_timeout 10m
+			}
+			# Mantém WebSockets abertos durante reload da configuração
+			stream_close_delay 5m
+		}
+	}
+
+	handle {
+		respond "Not found" 404
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}
+
+# -----------------------------------------------------------------------------
+# Supabase Studio — protegido por basic auth (+ allowlist de IPs opcional)
+# -----------------------------------------------------------------------------
+{$STUDIO_DOMAIN} {
+	import security_headers
+	header X-Frame-Options "DENY"
+	header X-Robots-Tag "noindex, nofollow"
+
+	@blocked not remote_ip {$STUDIO_ALLOWED_IPS}
+
+	# "route" garante a ordem: allowlist -> basic auth -> proxy
+	route {
+		# Bloqueia IPs fora da allowlist (padrão: todos permitidos)
+		respond @blocked "Forbidden" 403
+
+		basic_auth {
+			{$STUDIO_BASIC_AUTH_USER} {$STUDIO_BASIC_AUTH_HASH}
+		}
+
+		reverse_proxy studio:3000
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}
