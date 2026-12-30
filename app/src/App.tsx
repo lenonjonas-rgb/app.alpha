@@ -98,6 +98,7 @@ import type { AppNotification } from "./notifications";
 import { supabase } from "./supabase";
 import { CloudAccess } from "./CloudAccess";
 import { ActivityEditor, OrderPrintable, OrderWorkspace } from "./OrderWorkspace";
+import { orderCancelled, orderDisplaySituation } from "./orderLifecycle";
 import { OrderBillingModal } from "./OrderBillingModal";
 import { pendingBillingValues, reverseOrderBilling, serviceOrderInvoices } from "./finance";
 import { ReportSettingsPanel } from "./ReportSettingsPanel";
@@ -557,9 +558,11 @@ export default function App() {
   const orders = database.orders
     .filter(
       (item) =>
-        (statusFilter === "Arquivadas"
-          ? getOrderDetails(item).archived
-          : !getOrderDetails(item).archived) &&
+        (statusFilter === "Canceladas"
+          ? orderCancelled(item)
+          : statusFilter === "Arquivadas"
+            ? getOrderDetails(item).archived && !orderCancelled(item)
+            : !getOrderDetails(item).archived) &&
         matches(
           item.code,
           item.title,
@@ -567,7 +570,7 @@ export default function App() {
           item.technician,
         ) &&
         (statusFilter === "Todos" ||
-          statusFilter === "Arquivadas" ||
+          statusFilter === "Arquivadas" || statusFilter === "Canceladas" ||
           (statusFilter.startsWith("status:") ? item.status === statusFilter.slice(7) : orderSituation(item) === statusFilter)) &&
         (!clientFilter || item.clientId === clientFilter),
     )
@@ -677,6 +680,14 @@ export default function App() {
         setError(`A ${code} foi salva, mas o chamado não foi atualizado: ${errorMessage(cause)} Clique em "Gerar OS" no chamado para concluir o vínculo.`);
       } finally { setRequestsVersion((version) => version + 1); }
     }, () => undefined);
+  }
+  /** OS geradas por chamado usam o id do chamado; ao excluir a OS, o chamado volta para análise. */
+  async function releaseServiceRequest(orderId: string, code: string) {
+    if (!cloud.enabled || !supabase) return;
+    const result = await supabase.rpc("update_service_request", { p_id: orderId, p_status: "Em análise", p_order_id: null,
+      p_response: `A ${code} foi excluída. Gere uma nova OS para este chamado.` });
+    if (result.error && !/não encontrado/i.test(result.error.message)) console.warn("Não foi possível reabrir o chamado.", result.error);
+    setRequestsVersion((version) => version + 1);
   }
   function closeEditor(saved = false) {
     if (saved && cloud.enabled && editor && cloud.draftScope) {
@@ -830,6 +841,7 @@ export default function App() {
             getSaveRequestVersion={cloud.getSaveRequestVersion}
             onBack={() => navigate("orders")}
             onOpen={openFullOrder}
+            onDeleted={releaseServiceRequest}
           />
         ) : (
           <main className="recovery">
@@ -900,7 +912,7 @@ export default function App() {
                 <Badge value={item.priority} />
               </td>
               <td>
-                <Badge value={orderSituation(item)} />
+                <Badge value={orderDisplaySituation(item)} />
                 {(() => {
                   const pending = item.status === "Finalizada" ? pendingBillingValues(database, item) : { products: 0, services: 0 };
                   const billed = serviceOrderInvoices(database, item.id).length > 0;
@@ -1188,6 +1200,7 @@ export default function App() {
                             {situations.map((value) => <option key={value} value={value}>{value}</option>)}
                           </optgroup>
                         ))}
+                        {view === "orders" && <option>Canceladas</option>}
                         {view === "orders" && <option>Arquivadas</option>}
                       </select>
                     </label>
@@ -2222,7 +2235,7 @@ function OrderDetail({
         </div>
         <div className="detail-heading">
           <h2>{order.title}</h2>
-          <Badge value={orderSituation(order)} />
+          <Badge value={orderDisplaySituation(order)} />
         </div>
         <div className="detail-grid">
           <div>

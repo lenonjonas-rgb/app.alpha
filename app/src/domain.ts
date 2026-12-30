@@ -261,6 +261,13 @@ export const serviceLocationSchema = z.object({
 export const orderDetailsSchema = z.object({
   archived: z.boolean().default(false),
   situation: z.enum(orderSituations).optional(),
+  // OS cancelada fica arquivada (fora da agenda, do app do técnico e do faturamento) e guarda os vínculos liberados.
+  cancellation: z.object({
+    at: z.iso.datetime(),
+    reason: z.string().trim().min(3).max(500),
+    quoteId: z.string().max(200).optional(),
+    salesOrderId: z.string().max(200).optional(),
+  }).optional(),
   createdAt: z.iso.datetime().nullable().default(null),
   report: z.string().max(10000).default(""),
   externalCode: z.string().max(100).default(""),

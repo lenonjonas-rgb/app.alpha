@@ -63,7 +63,7 @@ export function Empty({
 export function Badge({ value }: { value: string }) {
   const color = ["Finalizada", "Aprovado", "Ativo", "Aprovada", "Serviço concluído"].includes(value)
     ? "green"
-    : ["Alta", "Recusado", "Cancelado", "Sem estoque", "Inativo", "Não aprovada", "Finalizada sem conserto"].includes(value)
+    : ["Alta", "Recusado", "Cancelado", "Cancelada", "Sem estoque", "Inativo", "Não aprovada", "Finalizada sem conserto"].includes(value)
       ? "red"
       : ["Em atendimento", "Enviado", "Em andamento", "Orçada"].includes(value)
         ? "blue"

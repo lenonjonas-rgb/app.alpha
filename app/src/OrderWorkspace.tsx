@@ -4,6 +4,7 @@ import SignaturePad from "signature_pad";
 import {
   ArrowLeft,
   Archive,
+  Ban,
   Check,
   ClipboardList,
   Clock3,
@@ -65,6 +66,7 @@ import { preferenceText, preferenceToggle } from "./preferences";
 import { DropdownMenu } from "./DropdownMenu";
 import { EditorModal } from "./Forms";
 import { editorRecordKey } from "./serviceRequests";
+import { cancelOrder, deleteOrder, orderDeletionBlocker, orderDisplaySituation, reopenOrder } from "./orderLifecycle";
 import type { Editor } from "./Forms";
 import { downloadFile, errorMessage } from "./useDatabase";
 import { questionDefinitionSchema, questionKinds, requiresJustification } from "./questionnaireSchema";
@@ -191,16 +193,18 @@ export function OrderWorkspace({
   getSaveRequestVersion,
   onBack,
   onOpen,
+  onDeleted,
 }: {
   order: Order;
   data: Database;
-  commit: (update: Database | ((data: Database) => Database)) => void;
+  commit: (update: Database | ((data: Database) => Database)) => void | Promise<void>;
   draftScope: string;
   cloudEnabled: boolean;
   cloudSaveVersion: number;
   getSaveRequestVersion: () => number;
   onBack: () => void;
   onOpen: (id: string) => void;
+  onDeleted?: (orderId: string, code: string) => void | Promise<void>;
 }) {
   const persistedDraftKey = orderDraftKey(draftScope || "local", order.id);
   const persistedEditorKey = orderEditorKey(draftScope || "local", order.id);
@@ -327,6 +331,23 @@ export function OrderWorkspace({
     } catch (cause) {
       setError(errorMessage(cause));
       return false;
+    }
+  }
+  async function removeOrder() {
+    const blocker = orderDeletionBlocker(data, order.id);
+    if (blocker) {
+      setError(blocker);
+      return;
+    }
+    if (!confirm(`Excluir definitivamente a ${order.code}? Esta ação não pode ser desfeita e o número não será reutilizado.`)) return;
+    try {
+      deleteOrder(data, order.id);
+      const saved = commit((current) => deleteOrder(current, order.id));
+      onBack();
+      await saved;
+      await onDeleted?.(order.id, order.code);
+    } catch (cause) {
+      setError(errorMessage(cause));
     }
   }
   function startEditing() {
@@ -563,7 +584,7 @@ export function OrderWorkspace({
             </p>
           </div>
           <div className="order-heading-actions">
-            <Badge value={details.archived ? "Arquivada" : orderSituation(order)} />
+            <Badge value={orderDisplaySituation({ ...order, details })} />
             {pending.length > 0 && (
               <button
                 className="pending-pill"
@@ -603,38 +624,51 @@ export function OrderWorkspace({
                 { label: "Replicar", icon: Copy, onSelect: () => setDialog("replicate") },
                 { label: "Copiar link interno", icon: Link2, onSelect: () => void copyLink() },
                 { label: "Imprimir OS completa", icon: Printer, onSelect: () => window.print() },
-                { label: details.archived ? "Restaurar OS" : "Arquivar OS",
-                  icon: details.archived ? RotateCcw : Archive, danger: !details.archived,
-                  onSelect: () => {
-                  if (
-                    confirm(
-                      details.archived
-                        ? "Restaurar esta OS?"
-                        : "Arquivar esta OS? O registro não será apagado e poderá ser restaurado.",
-                    )
-                  )
-                    act(
-                      (current) =>
-                        updateOrderDetails(
-                          current,
-                          order.id,
-                          (existing) => ({
-                            ...existing,
-                            archived: !existing.archived,
-                          }),
-                          details.archived ? "OS restaurada" : "OS arquivada",
-                        ),
-                      details.archived ? "OS restaurada." : "OS arquivada.",
-                    );
+                ...(details.cancellation ? [
+                  { label: "Reabrir OS", icon: RotateCcw, onSelect: () => {
+                    if (confirm(`Reabrir a ${order.code}? Ela volta para Em aberto.`))
+                      act((current) => reopenOrder(current, order.id), `${order.code} reaberta.`);
                   } },
+                ] : [
+                  { label: details.archived ? "Restaurar OS" : "Arquivar OS",
+                    icon: details.archived ? RotateCcw : Archive, danger: !details.archived,
+                    onSelect: () => {
+                    if (
+                      confirm(
+                        details.archived
+                          ? "Restaurar esta OS?"
+                          : "Arquivar esta OS? O registro não será apagado e poderá ser restaurado.",
+                      )
+                    )
+                      act(
+                        (current) =>
+                          updateOrderDetails(
+                            current,
+                            order.id,
+                            (existing) => ({
+                              ...existing,
+                              archived: !existing.archived,
+                            }),
+                            details.archived ? "OS restaurada" : "OS arquivada",
+                          ),
+                        details.archived ? "OS restaurada." : "OS arquivada.",
+                      );
+                    } },
+                  { label: "Cancelar OS", icon: Ban, danger: true, onSelect: () => {
+                    const reason = prompt(`Motivo do cancelamento da ${order.code}:`);
+                    if (reason === null) return;
+                    act((current) => cancelOrder(current, order.id, reason), `${order.code} cancelada.`);
+                  } },
+                ]),
+                { label: "Excluir OS", icon: Trash2, danger: true, onSelect: () => void removeOrder() },
               ]} />
-              <DropdownMenu label={`Situação: ${orderSituation(order)}`} accessibleLabel="Mudar situação da OS"
+              {!details.cancellation && <DropdownMenu label={`Situação: ${orderSituation(order)}`} accessibleLabel="Mudar situação da OS"
                 actions={(Object.entries(orderSituationGroups) as [OrderStatus, readonly OrderSituation[]][]).flatMap(([group, situations]) =>
                   situations.map((situation, position) => ({
                     label: situation, section: position === 0 ? group : undefined, current: situation === orderSituation(order),
                     disabled: situation === orderSituation(order),
                     onSelect: () => act((current) => changeOrderSituation(current, order.id, situation), `Situação alterada para ${situation}.`),
-                  })))} />
+                  })))} />}
             </>
           )}
         </div>
