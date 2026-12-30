@@ -1,4 +1,4 @@
-import { attachmentSchema, makeId, maxVideoBytes, maxVideoSeconds, videoMimes } from "./domain";
+import { attachmentSchema, makeId, maxVideoBytes, maxVideoMegabytes, maxVideoSeconds, videoMimes } from "./domain";
 import type { Attachment } from "./domain";
 import { supabase } from "./supabase";
 
@@ -41,7 +41,7 @@ export async function uploadOrderVideo(file: Blob, name: string, durationSeconds
   if (!supabase) throw new Error("Vídeos exigem o sistema conectado à nuvem.");
   const mime = videoMime(file.type);
   if (!mime) throw new Error("Formato de vídeo não aceito. Use MP4, WebM ou MOV.");
-  if (file.size === 0 || file.size > maxVideoBytes) throw new Error("Vídeo vazio ou maior que 50 MB.");
+  if (file.size === 0 || file.size > maxVideoBytes) throw new Error(`Vídeo vazio ou maior que ${maxVideoMegabytes} MB.`);
   const duration = durationSeconds ?? await readVideoDuration(file);
   if (Number.isFinite(duration) && duration > maxVideoSeconds + 0.5)
     throw new Error(`O vídeo deve ter no máximo ${maxVideoSeconds} segundos.`);

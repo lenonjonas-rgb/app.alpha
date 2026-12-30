@@ -354,8 +354,8 @@ services:
       DATABASE_URL: postgres://supabase_storage_admin:${POSTGRES_PASSWORD}@${POSTGRES_HOST}:${POSTGRES_PORT}/${POSTGRES_DB}
       STORAGE_PUBLIC_URL: ${SUPABASE_PUBLIC_URL}
       REQUEST_ALLOW_X_FORWARDED_PATH: "true"
-      # 50 MB — mesmo limite do bucket order-media (vídeos das OS)
-      FILE_SIZE_LIMIT: ${STORAGE_FILE_SIZE_LIMIT:-52428800}
+      # 100 MB — mesmo limite do bucket order-media (vídeos das OS)
+      FILE_SIZE_LIMIT: ${STORAGE_FILE_SIZE_LIMIT:-104857600}
       UPLOAD_SIGNED_URL_EXPIRATION_TIME: 7200
       TENANT_ID: ${STORAGE_TENANT_ID}
 

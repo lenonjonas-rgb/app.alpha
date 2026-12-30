@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { maxVideoSeconds } from "./domain";
+import { maxVideoMegabytes, maxVideoSeconds } from "./domain";
 import type { Attachment } from "./domain";
 import { supabase } from "./supabase";
 import { signedVideoUrl, uploadOrderVideo, videoStoragePath } from "./orderMediaStorage";
@@ -79,7 +79,7 @@ export function VideoCapture({ label, disabled, onAttach, onError, onBusyChange,
     onError("");
     try {
       stream.current = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "environment", width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24, max: 30 } },
+        video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 24, max: 30 } },
         audio: true,
       });
       setOpen(true);
@@ -93,7 +93,7 @@ export function VideoCapture({ label, disabled, onAttach, onError, onBusyChange,
     if (!stream.current) return;
     const mime = recorderMime();
     const chunks: Blob[] = [];
-    const media = new MediaRecorder(stream.current, { mimeType: mime, videoBitsPerSecond: 1_000_000, audioBitsPerSecond: 64_000 });
+    const media = new MediaRecorder(stream.current, { mimeType: mime, videoBitsPerSecond: 1_400_000, audioBitsPerSecond: 64_000 });
     const started = Date.now();
     media.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
     media.onstop = () => {
@@ -121,7 +121,7 @@ export function VideoCapture({ label, disabled, onAttach, onError, onBusyChange,
       <input className="file-input" type="file" accept="video/mp4,video/webm,video/quicktime" disabled={blocked}
         onChange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ""; if (file) void send(file, file.name); }} />
     </label>
-    <small>Vídeo de até {maxVideoSeconds} segundos e 50 MB.</small>
+    <small>Vídeo de até {maxVideoSeconds} segundos e {maxVideoMegabytes} MB.</small>
     {uploading && <small role="status">Enviando vídeo…</small>}
     {open && <div className="video-recorder" role="dialog" aria-label={`Gravar vídeo para ${label}`}>
       <video ref={preview} autoPlay muted playsInline />

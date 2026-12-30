@@ -112,7 +112,7 @@ beforeAll(async () => {
     grant usage on schema auth to anon,authenticated;
     grant execute on function auth.uid() to anon,authenticated;
   `);
-  for (const file of ["20261008010000_tenant_auth_and_company_data.sql", "20261009010000_android_technicians.sql", "20261009020000_technician_link_validation.sql", "20261010010000_questionnaires.sql", "20261011010000_questionnaire_checkout_requirement.sql", "20261011020000_yes_no_question_justification.sql", "20261015010000_service_distance.sql", "20261015020000_travel_route_limits.sql", "20261015030000_address_lookup_limits.sql", "20261015040000_finance_history_guards.sql", "20261017010000_inventory_guards.sql", "20261018010000_purchase_return_finance.sql", "20270107010000_order_videos.sql"]) {
+  for (const file of ["20261008010000_tenant_auth_and_company_data.sql", "20261009010000_android_technicians.sql", "20261009020000_technician_link_validation.sql", "20261010010000_questionnaires.sql", "20261011010000_questionnaire_checkout_requirement.sql", "20261011020000_yes_no_question_justification.sql", "20261015010000_service_distance.sql", "20261015020000_travel_route_limits.sql", "20261015030000_address_lookup_limits.sql", "20261015040000_finance_history_guards.sql", "20261017010000_inventory_guards.sql", "20261018010000_purchase_return_finance.sql", "20270107010000_order_videos.sql", "20270108010000_order_video_limit_100mb.sql"]) {
     await db.exec(await readFile(new URL(`../../supabase/migrations/${file}`, import.meta.url), "utf8"));
   }
   await db.query("insert into auth.users values ($1,'owner@example.test'),($2,'tech@example.test'),($3,'other@example.test')", [owner, tech, other]);
@@ -762,7 +762,7 @@ describe("RPC Android e isolamento de dados", () => {
       await mutate("report", report, saved.revision);
       saved = await snapshot();
       await expect(mutate("report", { ...report, attachments: [] }, saved.revision)).rejects.toThrow("Foto");
-      const video = { id: "photo", name: "video.webm", mime: "video/webm" as const, size: 4_000_000, data: `storage:order-media/${company}/0f8fad5b-d9cb-469f-a165-70867728950e.webm`, at: signature.at };
+      const video = { id: "photo", name: "video.webm", mime: "video/webm" as const, size: 60_000_000, data: `storage:order-media/${company}/0f8fad5b-d9cb-469f-a165-70867728950e.webm`, at: signature.at };
       await mutate("report", { ...report, attachments: [video] }, saved.revision);
       saved = await snapshot();
       await mutate("Check-out", { location: gps }, saved.revision);
@@ -1317,7 +1317,7 @@ describe("RPC Android e isolamento de dados", () => {
     await expect(mutate("report", { ...report, attachments: [{ ...file, size: 1 }] }, current.revision)).rejects.toThrow("Tamanho");
     const video = { ...file, id: "video", name: "video.mp4", mime: "video/mp4", size: 40_000_000, data: `storage:order-media/${company}/0f8fad5b-d9cb-469f-a165-70867728950e.mp4` };
     await expect(mutate("report", { ...report, attachments: [{ ...video, data: "storage:order-media/00000000-0000-4000-8000-000000000999/0f8fad5b-d9cb-469f-a165-70867728950e.mp4" }] }, current.revision)).rejects.toThrow("Vídeo inválido");
-    await expect(mutate("report", { ...report, attachments: [{ ...video, size: 60_000_000 }] }, current.revision)).rejects.toThrow("Vídeo inválido");
+    await expect(mutate("report", { ...report, attachments: [{ ...video, size: 110_000_000 }] }, current.revision)).rejects.toThrow("Vídeo inválido");
     await expect(mutate("report", { ...report, attachments: [{ ...video, data: "data:video/mp4;base64,YWJj" }] }, current.revision)).rejects.toThrow("Vídeo inválido");
     const large = Buffer.alloc(500000).toString("base64");
     const oversized = Array.from({ length: 8 }, (_, index) => ({ ...file, id: `file-${index}`, size: 500000, data: `data:text/plain;base64,${large}` }));

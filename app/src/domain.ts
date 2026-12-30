@@ -85,8 +85,9 @@ const equipmentSchema = z.object({
   unlinked: z.literal(true).optional(),
 });
 export const videoMimes = ["video/mp4", "video/webm", "video/quicktime"] as const;
-export const maxVideoBytes = 52_428_800;
-export const maxVideoSeconds = 30;
+export const maxVideoBytes = 104_857_600;
+export const maxVideoMegabytes = maxVideoBytes / 1_048_576;
+export const maxVideoSeconds = 60;
 export const videoStoragePattern = /^storage:order-media\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.(mp4|webm|mov)$/;
 export const isVideoAttachment = (file: { mime: string }) => file.mime.startsWith("video/");
 export const attachmentSchema = z
