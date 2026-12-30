@@ -80,6 +80,7 @@ export function durationText(ms: number) {
 }
 
 export async function shareAttachment(file: Attachment) {
+  if (file.mime.startsWith("video/")) throw new Error("Abra o vídeo pelo player para assisti-lo.");
   const data = file.data.split(",")[1];
   if (!data) throw new Error("Arquivo inválido para compartilhar.");
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(file.data));
@@ -87,6 +88,7 @@ export async function shareAttachment(file: Attachment) {
   const extensions: Record<Attachment["mime"], string> = {
     "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp",
     "application/pdf": "pdf", "text/plain": "txt",
+    "video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov",
   };
   const saved = await Filesystem.writeFile({
     path: `shared/${hash}.${extensions[file.mime]}`, directory: Directory.Cache,

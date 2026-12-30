@@ -84,7 +84,7 @@ export type PublicOrderQuestion = PublicOrder["checklists"][number]["questions"]
 /** Resposta legível de uma pergunta do questionário no relatório público (mesmas regras da OS). */
 export function publicAnswerText(question: PublicOrderQuestion, images: PublicOrder["images"]) {
   if (question.kind === "Assinatura") return question.signed ? "Assinado" : "";
-  if (question.kind === "Foto") return images.some((image) => image.id === question.answer) ? "Foto anexada" : "";
+  if (question.kind === "Foto") return images.some((image) => image.id === question.answer) ? "Foto anexada" : question.answer ? "Vídeo registrado no sistema" : "";
   if (Array.isArray(question.answer)) return question.answer.join("; ");
   const answer = question.answer ?? "";
   return ["Check", "Sim ou Não"].includes(question.kind ?? "") && answer === "Nao" ? "Não" : answer;

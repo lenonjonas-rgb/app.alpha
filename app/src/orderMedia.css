@@ -1,0 +1,46 @@
+.video-capture {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.video-capture > small {
+  flex-basis: 100%;
+  color: #756f87;
+}
+.video-capture .file-input {
+  display: none;
+}
+.order-video {
+  display: block;
+  width: 100%;
+  max-width: 480px;
+  max-height: 320px;
+  margin: 8px 0;
+  background: #000;
+  border-radius: 8px;
+}
+.video-recorder {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.88);
+  color: #fff;
+}
+.video-recorder video {
+  width: 100%;
+  max-width: 640px;
+  max-height: 70vh;
+  background: #000;
+  border-radius: 8px;
+}
+.video-recorder > div {
+  display: flex;
+  gap: 10px;
+}

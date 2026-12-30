@@ -6,7 +6,8 @@ import { serviceDistanceText } from "./serviceDistance";
 import { App as NativeApp } from "@capacitor/app";
 import { ArrowLeft, CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, FileText, Home, LayoutDashboard, MapPin, Navigation, RefreshCw, LogOut, Camera, Pause, Play, X } from "lucide-react";
 import { supabase } from "./supabase";
-import { activityTotals, allowedActivities, currency, displayDate, getOrderDetails, localDay, orderDetailsSchema, orderPending, orderServiceAddress, orderValues, shiftDay, validateOrderDetails } from "./domain";
+import { activityTotals, allowedActivities, currency, displayDate, getOrderDetails, isVideoAttachment, localDay, orderDetailsSchema, orderPending, orderServiceAddress, orderValues, shiftDay, validateOrderDetails } from "./domain";
+import { VideoCapture, VideoPlayer } from "./orderMedia";
 import type { Activity, Order, OrderDetails } from "./domain";
 import { errorMessage } from "./useDatabase";
 import { assertCompanyAccess } from "./platform";
@@ -324,16 +325,17 @@ function Task({ order, snapshot, busy, mutate, onDraftChange, onWorkingChange }:
     try {
       const file = input.files?.[0];
       if (!file) return;
-      const attachment = target ? await prepareQuestionnairePhoto(file, Boolean(target.photoMetadata)) : await prepareAttachment(file);
-      const details = orderDetailsSchema.parse({
-        ...draft, attachments: [...draft.attachments, attachment],
-        ...(target ? { checklists: draft.checklists.map((list) => list.id === target.checklistId ? {
-          ...list, questions: list.questions.map((question) => question.id === target.questionId ? target.justificationPhoto ? { ...question, justificationPhotoId: attachment.id } : { ...question, answer: attachment.id } : question),
-        } : list) } : {}),
-      });
-      setDraft(details);
+      attach(target ? await prepareQuestionnairePhoto(file, Boolean(target.photoMetadata)) : await prepareAttachment(file), target);
     } catch (cause) { setError(errorMessage(cause)); }
     finally { input.value = ""; setPreparingFile(false); onWorkingChange(false); }
+  }
+  function attach(attachment: OrderDetails["attachments"][number], target?: { checklistId: string; questionId: string; justificationPhoto?: boolean }) {
+    setDraft((current) => ({
+      ...current, attachments: [...current.attachments, attachment],
+      ...(target ? { checklists: current.checklists.map((list) => list.id === target.checklistId ? {
+        ...list, questions: list.questions.map((question) => question.id === target.questionId ? target.justificationPhoto ? { ...question, justificationPhotoId: attachment.id } : { ...question, answer: attachment.id } : question),
+      } : list) } : {}),
+    }));
   }
   const blocked = busy || locating || preparingFile || sharingFile;
   function answer(checklistId: string, questionId: string, value: string | string[]) {
@@ -405,7 +407,7 @@ function Task({ order, snapshot, busy, mutate, onDraftChange, onWorkingChange }:
         <section className="tech-panel"><h2><Camera />Fotos e anexos</h2><p>PNG, JPG, WebP, PDF ou TXT, até 500 KB armazenados por arquivo. Fotos de até 15 MB são reduzidas automaticamente.</p>
           <label className="tech-upload">Adicionar foto<input type="file" accept="image/png,image/jpeg,image/webp" capture="environment" onChange={(event) => void files(event.currentTarget)} /></label>
           <label className="tech-upload">Adicionar arquivo<input type="file" accept="image/png,image/jpeg,image/webp,application/pdf,text/plain" onChange={(event) => void files(event.currentTarget)} /></label>
-          {draft.attachments.map((file) => <div key={file.id} className="tech-attachment">{file.mime.startsWith("image/") && <img src={file.data} alt={file.name} />}{Capacitor.isNativePlatform() ? <button onClick={async () => {
+          {draft.attachments.map((file) => <div key={file.id} className="tech-attachment">{file.mime.startsWith("image/") && <img src={file.data} alt={file.name} />}{isVideoAttachment(file) ? <VideoPlayer file={file} className="tech-question-photo" /> : Capacitor.isNativePlatform() ? <button onClick={async () => {
             setError(""); setSharingFile(true); onWorkingChange(true);
             try { await shareAttachment(file); }
             catch (cause) { setError(errorMessage(cause)); }
@@ -431,8 +433,10 @@ function Task({ order, snapshot, busy, mutate, onDraftChange, onWorkingChange }:
           question.kind === "Foto" ? <div>
             {question.photoMetadata && <small>Esta foto exige coordenadas GPS e data/hora carimbadas na imagem. Autorize a localização para capturar.</small>}
             <label className="tech-upload">Capturar foto<input id={`question-${list.id}-${question.id}`} type="file" accept="image/png,image/jpeg,image/webp" capture="environment" onChange={(event) => void files(event.currentTarget, { checklistId: list.id, questionId: question.id, photoMetadata: question.photoMetadata })} /></label>
-            {!question.photoMetadata && <select aria-label={`Foto de ${question.label}`} value={String(question.answer)} onChange={(event) => answer(list.id, question.id, event.target.value)}><option value="">Selecione uma foto adicionada</option>{draft.attachments.filter((file) => file.mime.startsWith("image/")).map((file) => <option key={file.id} value={file.id}>{file.name}</option>)}</select>}
-            {photo && <><img className="tech-question-photo" src={photo.data} alt={question.label} /><button onClick={() => answer(list.id, question.id, "")}>Remover resposta de foto</button></>}
+            {!question.photoMetadata && <VideoCapture label={question.label} className="tech-upload" onAttach={(file) => attach(file, { checklistId: list.id, questionId: question.id })} onError={setError}
+              onBusyChange={(value) => { setPreparingFile(value); onWorkingChange(value); }} />}
+            {!question.photoMetadata && <select aria-label={`Foto de ${question.label}`} value={String(question.answer)} onChange={(event) => answer(list.id, question.id, event.target.value)}><option value="">Selecione uma foto ou vídeo adicionado</option>{draft.attachments.filter((file) => file.mime.startsWith("image/") || isVideoAttachment(file)).map((file) => <option key={file.id} value={file.id}>{file.name}</option>)}</select>}
+            {photo && <>{isVideoAttachment(photo) ? <VideoPlayer file={photo} className="tech-question-photo" /> : <img className="tech-question-photo" src={photo.data} alt={question.label} />}<button onClick={() => answer(list.id, question.id, "")}>Remover resposta de foto/vídeo</button></>}
           </div> :
           question.kind === "Sim ou Não" ? <div>
             <select aria-labelledby={`question-title-${list.id}-${question.id}`} value={String(question.answer)} onChange={(event) => answer(list.id, question.id, event.target.value)}><option value="">Selecione</option><option value="Sim">Sim</option><option value="Nao">Não</option></select>

@@ -38,6 +38,7 @@ import {
   orderServiceAddress,
   localDay,
   makeId,
+  isVideoAttachment,
   orderPending,
   orderValues,
   orderDetailsSchema,
@@ -68,6 +69,7 @@ import type { Editor } from "./Forms";
 import { downloadFile, errorMessage } from "./useDatabase";
 import { questionDefinitionSchema, questionKinds, requiresJustification } from "./questionnaireSchema";
 import { prepareQuestionnairePhoto } from "./questionnairePhoto";
+import { VideoCapture, VideoLink, VideoPlayer } from "./orderMedia";
 import { questionAnswerText, questionSignature, withQuestionAnswer } from "./questionnaireAnswers";
 import { addQuestionnaire, assertSingleEquipmentQuestionnaire, assignQuestionnaireEquipment, keepEquipmentQuestionnaire, replaceOrderQuestionnaire } from "./questionnaires";
 import { EquipmentSelections, EquipmentSelectionSummary } from "./EquipmentModelPicker";
@@ -444,6 +446,18 @@ export function OrderWorkspace({
     } finally {
       setBusy(false);
     }
+  }
+  function attachVideo(attachment: Attachment, question: { checklistId: string; questionId: string }) {
+    setError("");
+    setDraft((previous) => ({
+      ...previous,
+      attachments: [...previous.attachments, attachment],
+      checklists: previous.checklists.map((checklist) =>
+        checklist.id === question.checklistId
+          ? { ...checklist, questions: checklist.questions.map((item) => item.id === question.questionId ? { ...item, answer: attachment.id } : item) }
+          : checklist,
+      ),
+    }));
   }
   function removeFile(id: string) {
     setDraft((previous) => ({
@@ -1007,9 +1021,9 @@ export function OrderWorkspace({
                     <div className="attachment-row" key={file.id}>
                       <FileText size={20} />
                       <div>
-                        <a href={file.data} download={file.name}>
+                        {isVideoAttachment(file) ? <VideoLink file={file} /> : <a href={file.data} download={file.name}>
                           {file.name}
-                        </a>
+                        </a>}
                         <small>
                           {Math.ceil(file.size / 1000)} KB ·{" "}
                           {new Date(file.at).toLocaleString("pt-BR")}
@@ -1283,8 +1297,8 @@ export function OrderWorkspace({
                                 )
                               }
                             >
-                              <option value="">Selecione uma foto da OS</option>
-                              {images.map((file) => (
+                              <option value="">Selecione uma foto ou vídeo da OS</option>
+                              {details.attachments.filter((file) => file.mime.startsWith("image/") || isVideoAttachment(file)).map((file) => (
                                 <option key={file.id} value={file.id}>
                                   {file.name}
                                 </option>
@@ -1312,6 +1326,15 @@ export function OrderWorkspace({
                                 />
                               </label>
                             )}
+                            {editing && cloudEnabled && !question.photoMetadata && (
+                              <VideoCapture label={question.label} disabled={busy} onError={setError}
+                                onBusyChange={setBusy}
+                                onAttach={(file) => attachVideo(file, { checklistId: checklist.id, questionId: question.id })} />
+                            )}
+                            {(() => {
+                              const video = details.attachments.find((file) => file.id === question.answer && isVideoAttachment(file));
+                              return video ? <VideoPlayer file={video} /> : null;
+                            })()}
                           </div>
                         ) : question.kind === "Assinatura" ? (
                           <div>
@@ -2742,7 +2765,7 @@ export function OrderPrintable({
                   <span>{questionAnswerText(question, details) || "Não respondida"}</span>
                   {question.description && <p>{question.description}</p>}
                   {signature && <img src={signature.image} alt={`Assinatura para ${question.label}`} />}
-                  {show.photos && photo && <img src={photo.data} alt={question.label} />}
+                  {show.photos && photo && (isVideoAttachment(photo) ? <p>Vídeo anexado: {photo.name} (disponível no sistema)</p> : <img src={photo.data} alt={question.label} />)}
                 </div>;
               })}
             </div>

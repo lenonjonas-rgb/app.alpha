@@ -84,6 +84,11 @@ const equipmentSchema = z.object({
   number: z.number().int().positive().optional(),
   unlinked: z.literal(true).optional(),
 });
+export const videoMimes = ["video/mp4", "video/webm", "video/quicktime"] as const;
+export const maxVideoBytes = 52_428_800;
+export const maxVideoSeconds = 30;
+export const videoStoragePattern = /^storage:order-media\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.(mp4|webm|mov)$/;
+export const isVideoAttachment = (file: { mime: string }) => file.mime.startsWith("video/");
 export const attachmentSchema = z
   .object({
     id,
@@ -94,15 +99,19 @@ export const attachmentSchema = z
       "image/webp",
       "application/pdf",
       "text/plain",
+      ...videoMimes,
     ]),
-    size: z.number().int().positive().max(500_000),
+    size: z.number().int().positive().max(maxVideoBytes),
     data: z.string().max(800_000),
     at: z.iso.datetime(),
   })
   .refine(
     (value) =>
-      value.data.startsWith(`data:${value.mime};base64,`) &&
-      /^[A-Za-z0-9+/=]+$/.test(value.data.split(",")[1] ?? ""),
+      isVideoAttachment(value)
+        ? videoStoragePattern.test(value.data)
+        : value.size <= 500_000 &&
+          value.data.startsWith(`data:${value.mime};base64,`) &&
+          /^[A-Za-z0-9+/=]+$/.test(value.data.split(",")[1] ?? ""),
     "Arquivo invalido.",
   );
 const maintenanceContractEventSchema = z.object({
@@ -1034,7 +1043,7 @@ export function validateOrderDetails(order: Order, data: Database) {
         answers.some(
           (answer) =>
             !details.attachments.some(
-              (file) => file.id === answer && file.mime.startsWith("image/"),
+              (file) => file.id === answer && (file.mime.startsWith("image/") || isVideoAttachment(file)),
             ),
         )
       )
