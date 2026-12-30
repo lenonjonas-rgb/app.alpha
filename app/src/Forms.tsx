@@ -848,6 +848,8 @@ export function EditorModal({
             );
             if (fromRequest && current.orders.some((item) => item.id === recordId))
               throw new Error("Este chamado já gerou uma OS. Atualize a lista de chamados.");
+            if (editor.id && !existing)
+              throw new Error("Esta OS não existe mais (a gravação pode ter sido descartada). Feche o formulário e confira a lista de OS antes de criar outra.");
             const date = getText(form, "date");
             const time = getText(form, "time");
             const duration = getNumber(form, "duration");

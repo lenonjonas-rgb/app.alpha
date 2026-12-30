@@ -2152,22 +2152,25 @@ export default function App() {
             setView("sales");
             location.hash = "sales/orders";
           }}
-          onConvert={() => {
+          onConvert={async () => {
             let generated = "";
-            if (
-              act(
-                (current) => {
-                  const converted = convertQuote(current, activeQuote.id);
-                  generated = converted.quotes.find((quote) => quote.id === activeQuote.id)?.orderId ?? "";
-                  return converted;
-                },
-                "OS gerada. Selecione o técnico e ajuste o agendamento antes do atendimento.",
-              )
-            ) {
-              setDetail(null);
-              navigate("orders");
-              if (generated) openEditor("order", generated);
+            try {
+              // Só abre o editor depois da confirmação: se a nuvem recusar, a OS gerada é descartada
+              // e o editor recriaria uma OS solta, sem o vínculo com o orçamento.
+              await commit((current) => {
+                const converted = convertQuote(current, activeQuote.id);
+                generated = converted.quotes.find((quote) => quote.id === activeQuote.id)?.orderId ?? "";
+                return converted;
+              });
+            } catch (cause) {
+              setError(errorMessage(cause));
+              return;
             }
+            setNotice("OS gerada e vinculada ao orçamento. Selecione o técnico e ajuste o agendamento antes do atendimento.");
+            setError("");
+            setDetail(null);
+            navigate("orders");
+            if (generated) openEditor("order", generated);
           }}
           onOpenOrder={() =>
             setDetail({ kind: "order", id: activeQuote.orderId })
