@@ -67,6 +67,8 @@ import type { Travel } from "./travel";
 import { assistanceEndpoint, calculateTravelRoute } from "./travelClient";
 import { addMaintenanceContractCharge, maintenanceContractLifecycle } from "./maintenanceContracts";
 import { preferenceText, preferenceToggle } from "./preferences";
+import { OrderDurationFields } from "./OrderDurationFields";
+import { orderDurationFromForm, schedulesOverlap } from "./orderSchedule";
 
 export type FormKind =
   | "client"
@@ -852,7 +854,7 @@ export function EditorModal({
               throw new Error("Esta OS não existe mais (a gravação pode ter sido descartada). Feche o formulário e confira a lista de OS antes de criar outra.");
             const date = getText(form, "date");
             const time = getText(form, "time");
-            const duration = getNumber(form, "duration");
+            const { duration, days } = orderDurationFromForm(form);
             const technician = getText(form, "technician");
             const technicianUserId = getText(form, "technicianUserId");
             const technicianAccount = technicians.accounts.find(
@@ -860,19 +862,15 @@ export function EditorModal({
             );
             if (cloudEnabled && !technicianAccount)
               throw new Error("Selecione uma conta de técnico vinculada à empresa.");
-            const start = new Date(`${date}T${time}`).getTime();
             const overlap = current.orders.some(
               (item) =>
                 item.id !== recordId &&
                 item.status !== "Finalizada" &&
+                !getOrderDetails(item).archived &&
                 (technicianUserId
                   ? item.technicianUserId === technicianUserId
                   : item.technician.toLowerCase() === technician.toLowerCase()) &&
-                start <
-                  new Date(`${item.date}T${item.time}`).getTime() +
-                    item.duration * 60000 &&
-                start + duration * 60000 >
-                  new Date(`${item.date}T${item.time}`).getTime(),
+                schedulesOverlap(item, { date, time, duration, details: { days } }),
             );
             if (overlap && existing?.status !== "Finalizada")
               throw new Error(
@@ -914,6 +912,7 @@ export function EditorModal({
             const { assemblySite: _previousSite, ...keptDetails } = previousDetails;
             const details = {
               ...keptDetails,
+              days: days > 1 ? days : undefined,
               ...(siteClient ? { assemblySite: assemblySiteSnapshot(siteClient) } : {}),
               ...(!existing && selectedContract ? addMaintenanceContractCharge(previousDetails, selectedContract) : {}),
               servicePoint,
@@ -1409,18 +1408,7 @@ export function EditorModal({
                     required
                   />
                 </label>
-                <label className="field">
-                  Duração (minutos) *
-                  <input
-                    type="number"
-                    name="duration"
-                    min="15"
-                    max="1440"
-                    step="15"
-                    defaultValue={order?.duration ?? 60}
-                    required
-                  />
-                </label>
+                <OrderDurationFields order={order} />
                 <label className="field">
                   Técnico *
                   {cloudEnabled ? (

@@ -67,6 +67,7 @@ import { DropdownMenu } from "./DropdownMenu";
 import { EditorModal } from "./Forms";
 import { editorRecordKey } from "./serviceRequests";
 import { cancelOrder, deleteOrder, orderDeletionBlocker, orderDisplaySituation, reopenOrder } from "./orderLifecycle";
+import { orderDays, orderDurationText, orderLastDay } from "./orderSchedule";
 import type { Editor } from "./Forms";
 import { downloadFile, errorMessage } from "./useDatabase";
 import { questionDefinitionSchema, questionKinds, requiresJustification } from "./questionnaireSchema";
@@ -745,8 +746,8 @@ export function OrderWorkspace({
                     <div>
                       <dt>Agendamento</dt>
                       <dd>
-                        {displayDate(order.date)} às {order.time} ·{" "}
-                        {order.duration} min
+                        {displayDate(order.date)}{orderDays(order) > 1 ? ` a ${displayDate(orderLastDay(order))}` : ""} às {order.time} ·{" "}
+                        {orderDurationText(order)}
                       </dd>
                     </div>
                     <div>
@@ -2711,7 +2712,7 @@ export function OrderPrintable({
       ["Contato do cliente", `${client.phone} ${client.email}`.trim() || "Não informado"],
     ] : []),
     ...(show.schedule ? [
-      ["Agendamento", `${displayDate(order.date)} às ${order.time} · ${order.duration} minutos`],
+      ["Agendamento", `${displayDate(order.date)}${orderDays(order) > 1 ? ` a ${displayDate(orderLastDay(order))}` : ""} às ${order.time} · ${orderDurationText(order)}`],
       ["Técnico", order.technician],
       ["Tipo / prioridade", `${order.type} · ${order.priority}`],
       ["Código externo", details.externalCode || "—"],

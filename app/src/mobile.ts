@@ -6,6 +6,7 @@ import { Share } from "@capacitor/share";
 import { z } from "zod";
 import { attachmentSchema, databaseSchema, getOrderDetails, makeId, validateMobileDatabase } from "./domain";
 import type { Attachment, Order } from "./domain";
+import { orderCoversDay, orderLastDay } from "./orderSchedule";
 
 export const mobileSnapshotSchema = z.object({
   revision: z.number().int().nonnegative(),
@@ -20,10 +21,10 @@ export type TechnicianAgendaFilter = "home" | "day" | "overdue" | "running";
 export function technicianAgendaOrders(orders: Order[], filter: TechnicianAgendaFilter, date: string, today: string) {
   return orders.filter((order) => {
     if (getOrderDetails(order).archived) return false;
-    if (filter === "home") return order.date === today && order.status !== "Finalizada";
-    if (filter === "overdue") return order.date < today && order.status !== "Finalizada";
+    if (filter === "home") return orderCoversDay(order, today) && order.status !== "Finalizada";
+    if (filter === "overdue") return orderLastDay(order) < today && order.status !== "Finalizada";
     if (filter === "running") return order.status === "Em atendimento" || order.status === "Pausada";
-    return order.date === date;
+    return orderCoversDay(order, date);
   }).toSorted((a, b) => `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`));
 }
 

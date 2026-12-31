@@ -71,6 +71,7 @@ import {
   splitAssemblySelections,
   replicateOrder,
   rescheduleOrder,
+  shiftDay,
   initials,
   localDay,
   moveStock,
@@ -99,6 +100,7 @@ import { supabase } from "./supabase";
 import { CloudAccess } from "./CloudAccess";
 import { ActivityEditor, OrderPrintable, OrderWorkspace } from "./OrderWorkspace";
 import { orderCancelled, orderDisplaySituation } from "./orderLifecycle";
+import { orderCoversDay, orderDurationText, orderLastDay, orderOccurrences } from "./orderSchedule";
 import { OrderBillingModal } from "./OrderBillingModal";
 import { pendingBillingValues, reverseOrderBilling, serviceOrderInvoices } from "./finance";
 import { ReportSettingsPanel } from "./ReportSettingsPanel";
@@ -596,7 +598,7 @@ export default function App() {
   const activeOrders = database.orders.filter(
     (item) => item.status !== "Finalizada" && !getOrderDetails(item).archived,
   );
-  const todayOrders = activeOrders.filter((item) => item.date === today);
+  const todayOrders = activeOrders.filter((item) => orderCoversDay(item, today));
   const lowStock = database.products.filter(
     (item) => item.stock <= item.minimum,
   );
@@ -892,14 +894,14 @@ export default function App() {
               </td>
               <td
                 className={
-                  item.date < today && item.status !== "Finalizada"
+                  orderLastDay(item) < today && item.status !== "Finalizada"
                     ? "overdue"
                     : ""
                 }
               >
                 {displayDate(item.date)}
                 <small>
-                  {item.time} · {item.duration} min
+                  {item.time} · {orderDurationText(item)}
                 </small>
               </td>
               <td>
@@ -1375,11 +1377,13 @@ export default function App() {
                         const start = info.event.start;
                         const pad = (value: number) => String(value).padStart(2, "0");
                         if (!start) return info.revert();
-                        const date = `${start.getFullYear()}-${pad(start.getMonth() + 1)}-${pad(start.getDate())}`;
+                        const { orderId, dayIndex } = info.event.extendedProps as { orderId: string; dayIndex: number };
+                        // Arrastar uma réplica (2º dia em diante) move a OS inteira mantendo a mesma distância.
+                        const date = shiftDay(`${start.getFullYear()}-${pad(start.getMonth() + 1)}-${pad(start.getDate())}`, -dayIndex);
                         const time = `${pad(start.getHours())}:${pad(start.getMinutes())}`;
-                        const order = database.orders.find((item) => item.id === info.event.id);
+                        const order = database.orders.find((item) => item.id === orderId);
                         try {
-                          const saved = commit((current) => rescheduleOrder(current, info.event.id, date, time));
+                          const saved = commit((current) => rescheduleOrder(current, orderId, date, time));
                           setNotice(`${order?.code ?? "OS"} reagendada para ${date.split("-").reverse().join("/")} às ${time}.`);
                           setError("");
                           void Promise.resolve(saved).catch((cause: unknown) => setError(errorMessage(cause)));
@@ -1390,23 +1394,24 @@ export default function App() {
                       }}
                       eventMouseEnter={(info) => {
                         const rect = info.el.getBoundingClientRect();
-                        setCalendarHover({ id: info.event.id, left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom });
+                        setCalendarHover({ id: info.event.extendedProps.orderId as string, left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom });
                       }}
                       eventMouseLeave={() => setCalendarHover(null)}
-                      events={orders.map((item) => ({
-                        id: item.id,
-                        title: item.title,
-                        editable: item.status !== "Finalizada",
-                        start: `${item.date}T${item.time}`,
-                        end: new Date(
-                          new Date(`${item.date}T${item.time}`).getTime() +
-                            item.duration * 60000,
-                        ),
-                        extendedProps: { clientName: clientName(item.clientId) },
-                        classNames: [
-                          `event-${item.status === "Finalizada" ? "done" : item.status === "Em atendimento" ? "active" : item.priority === "Alta" ? "urgent" : "open"}`,
-                        ],
-                      }))}
+                      events={orders.flatMap((item) => {
+                        const occurrences = orderOccurrences(item);
+                        return occurrences.map((slot) => ({
+                          id: slot.index ? `${item.id}@${slot.index}` : item.id,
+                          title: occurrences.length > 1 ? `${item.title} (dia ${slot.index + 1}/${occurrences.length})` : item.title,
+                          editable: item.status !== "Finalizada",
+                          start: new Date(slot.start),
+                          end: new Date(slot.end),
+                          extendedProps: { clientName: clientName(item.clientId), orderId: item.id, dayIndex: slot.index },
+                          classNames: [
+                            `event-${item.status === "Finalizada" ? "done" : item.status === "Em atendimento" ? "active" : item.priority === "Alta" ? "urgent" : "open"}`,
+                            ...(slot.index ? ["event-continuation"] : []),
+                          ],
+                        }));
+                      })}
                       dateClick={(event) => {
                         const time = event.dateStr.includes("T")
                           ? event.dateStr.slice(11, 16)
@@ -1419,7 +1424,7 @@ export default function App() {
                       }}
                       eventClick={(event) => {
                         setCalendarHover(null);
-                        setDetail({ kind: "order", id: event.event.id });
+                        setDetail({ kind: "order", id: event.event.extendedProps.orderId as string });
                       }}
                       eventContent={(event) => (
                         <div className="calendar-event-content">
@@ -2250,7 +2255,7 @@ function OrderDetail({
               {displayDate(order.date)} às {order.time}
             </strong>
             <span>
-              {order.duration} minutos · {order.technician}
+              {orderDurationText(order)} · {order.technician}
             </span>
           </div>
           <div>

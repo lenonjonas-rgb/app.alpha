@@ -261,6 +261,8 @@ export const serviceLocationSchema = z.object({
 export const orderDetailsSchema = z.object({
   archived: z.boolean().default(false),
   situation: z.enum(orderSituations).optional(),
+  // Serviço de vários dias: a OS ocupa a agenda do técnico em `days` dias seguidos, no mesmo horário e duração diária.
+  days: z.number().int().min(1).max(60).optional(),
   // OS cancelada fica arquivada (fora da agenda, do app do técnico e do faturamento) e guarda os vínculos liberados.
   cancellation: z.object({
     at: z.iso.datetime(),

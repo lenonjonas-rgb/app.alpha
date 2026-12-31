@@ -1405,6 +1405,11 @@ td .record-link strong {
   font-size: 12px;
   font-weight: 400;
 }
+.field .inline-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
 .order-equipment-picker > div,
 .order-equipment-option {
   display: grid;
